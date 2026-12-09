@@ -378,10 +378,53 @@ T13_ARGV=$(grep -cE '^(cfg_tz_map|fas_)' "$SIM_ARGV" 2>/dev/null || echo 0)
 if [ -e "$TMP_DIR/pwn13" ]; then
     fail "T13 TZ_MAP command injection executed!"
 elif [ "$T13_OK" = "ap_ntc:5:1,soc_max:2:0|25|360" ] && \
-   [ "$T13_BAD" = "DEFAULT|99" ] && [ "$T13_ARGV" = "7" ]; then
-    pass "T13 boot-time TZ_MAP/FAS allowlist parse, injection-safe, rejects malformed, insmod carries 7 args"
+   [ "$T13_BAD" = "DEFAULT|99" ] && [ "$T13_ARGV" = "8" ]; then
+    pass "T13 boot-time TZ_MAP/FAS allowlist parse, injection-safe, rejects malformed, insmod carries 8 args"
 else
     fail "T13 boot config test failed: ok='$T13_OK' bad='$T13_BAD' argv_count='$T13_ARGV'"
+fi
+
+# ------------------------------------------------------------
+# T14: FAS_LOG_EN 加载开关 (0/1 严格校验) + insmod 携带 fas_log_en + apply 保留手改值
+# ------------------------------------------------------------
+CONF_LOG="$TMP_DIR/log.conf"
+printf 'FAS_LOG_EN=1\n' > "$CONF_LOG"
+T14_OK=$(
+    SVOOC_CONF="$CONF_LOG"
+    . "$MOD_DIR/webroot/features/svooc.sh"
+    load_svooc_conf
+    printf '%s' "$FAS_LOG_EN"
+)
+printf 'FAS_LOG_EN=7\n' > "$CONF_LOG"
+T14_BAD=$(
+    SVOOC_CONF="$CONF_LOG"
+    FAS_LOG_EN="DEFAULT"
+    . "$MOD_DIR/webroot/features/svooc.sh"
+    load_svooc_conf
+    printf '%s' "$FAS_LOG_EN"
+)
+# insmod 必须携带 fas_log_en=N（干净 sh -c）
+SIM_ARGV14="$TMP_DIR/argv14.log"
+SIM_KO14="$TMP_DIR/ko14.ko"; : > "$SIM_KO14"
+sh -c '
+    SIM_ARGV="$1"; MOD_DIR="$2"; SIM_KO="$3"
+    mock_insmod14() { for a in "$@"; do printf "%s\n" "$a"; done > "$SIM_ARGV"; return 0; }
+    SVOOC_INSMOD_BIN="mock_insmod14"
+    SVOOC_STATE_DIR="$(dirname "$SIM_ARGV")"
+    _KFULL="6.6.0-test"
+    _TRY_FILE="$SVOOC_STATE_DIR/ko14_trying"
+    _BAD_FILE="$SVOOC_STATE_DIR/ko14_bad.list"
+    _GOOD_FILE="$SVOOC_STATE_DIR/ko14_good"
+    FAS_LOG_EN="1"
+    . "$MOD_DIR/webroot/features/svooc.sh"
+    svooc_boot_conf_args
+    svooc_try_one "$SIM_KO"
+' sh "$SIM_ARGV14" "$MOD_DIR" "$SIM_KO14"
+T14_ARGV=$(grep -c '^fas_log_en=' "$SIM_ARGV14" 2>/dev/null || echo 0)
+if [ "$T14_OK" = "1" ] && [ "$T14_BAD" = "DEFAULT" ] && [ "$T14_ARGV" = "1" ]; then
+    pass "T14 FAS_LOG_EN strict 0/1 validation, insmod carries fas_log_en, invalid rejected"
+else
+    fail "T14 FAS_LOG_EN test failed: ok='$T14_OK' bad='$T14_BAD' argv_count='$T14_ARGV'"
 fi
 
 log_line "========================================"

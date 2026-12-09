@@ -2056,14 +2056,19 @@ async function runDiagCollect() {
       out = (e && e.message) ? e.message : String(e);
     }
     logOut(out || '诊断完成');
+    const a = out.match(/压缩包已生成:\s*(.+)/);
     const m = out.match(/日志文件已生成:\s*(.+)/);
-    if (m && m[1]) {
-      toast('诊断日志已导出: ' + m[1].trim(), 4200);
+    const arc = a && a[1] ? a[1].trim() : '';
+    const logf = m && m[1] ? m[1].trim() : '';
+    if (arc && !arc.startsWith('<')) {
+      toast('诊断压缩包已导出: ' + arc, 5000);
+    } else if (logf) {
+      toast('诊断日志已导出: ' + logf + '（压缩包打包失败）', 4600);
     } else {
       toast('诊断已执行，请查看下方输出', 3200);
     }
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '一键诊断并导出 .log'; }
+    if (btn) { btn.disabled = false; btn.textContent = '一键诊断并导出压缩包'; }
   }
 }
 

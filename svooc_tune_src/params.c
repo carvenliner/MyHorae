@@ -88,6 +88,8 @@ module_param(fas_spoof_target_d10, int, 0444);
 MODULE_PARM_DESC(fas_spoof_target_d10, "FAS: AP zone spoof target in 0.1C (load-time once)");
 module_param(fas_win_gap_s, int, 0444);
 MODULE_PARM_DESC(fas_win_gap_s, "FAS: thermal window gap reset in seconds (load-time once)");
+module_param(fas_log_en, int, 0444);
+MODULE_PARM_DESC(fas_log_en, "FAS in-memory ring log: 0=off(no trace, default), 1=record; dump via reload=2 to /data/adb/horae_policy/fas_capture.log");
 int enable_set(const char *val, const struct kernel_param *kp)
 {
 	bool v = false;
@@ -307,6 +309,16 @@ int reload_set(const char *val, const struct kernel_param *kp)
 		return ret;
 	if (!v)
 		return 0;
+	/* reload=2: dump in-memory FAS ring log to a plain data file (no new node). */
+	if (v == 2) {
+		int drc = fas_log_dump_to_file();
+		if (drc == 0)
+			pr_info("svooc_tune: FAS log dumped (%zu bytes) to /data/adb/horae_policy/fas_capture.log\n",
+				fas_log_len < FAS_LOG_CAP ? fas_log_len : FAS_LOG_CAP);
+		else
+			pr_warn("svooc_tune: FAS log dump failed (rc=%d, en=%d)\n", drc, fas_log_en);
+		return drc == 0 ? 0 : -EIO;
+	}
 
 	n = parse_steps_str(cfg_steps, next.steps, MAX_CFG_STEPS);
 	if (n <= 0) {

@@ -2,7 +2,8 @@
 # ============================================================
 # MyHorae 真机自动诊断测试与日志提取工具
 # 用法: sh /data/adb/modules/horae_policy/webroot/diag_collect.sh [输出路径.log]
-# 说明: 纯只读检测，不修改任何系统/用户配置，最终汇总为单个 .log 文件便于定位问题
+# 说明: 以只读检测为主，不修改任何系统/用户配置；唯一副作用是触发一次 FAS 内存日志
+#       落盘 (echo 2 > reload)，仅写 /data/adb/horae_policy/fas_capture.log。最终汇总为单个 .log。
 # ============================================================
 
 SCRIPT_DIR="${0%/*}"
@@ -68,10 +69,23 @@ sec "1. DEVICE & MODULE ENV"
     echo "Timestamp : $(date '+%Y-%m-%d %H:%M:%S %z' 2>/dev/null || echo unknown)"
     echo "UID/ID    : $(id 2>/dev/null || echo unknown)"
     echo "MODDIR    : $MODDIR"
-    echo "Model     : $(getprop ro.product.model 2>/dev/null) ($(getprop ro.product.device 2>/dev/null))"
+    echo "--- device identity ---"
+    echo "Brand     : $(getprop ro.product.brand 2>/dev/null)"
+    echo "Model     : $(getprop ro.product.model 2>/dev/null)"
+    echo "Device    : $(getprop ro.product.device 2>/dev/null) / board=$(getprop ro.board.platform 2>/dev/null)"
+    echo "MarketName: $(getprop ro.product.marketname 2>/dev/null) / $(getprop ro.vendor.oplus.market.name 2>/dev/null)"
+    echo "Fingerprint: $(getprop ro.build.fingerprint 2>/dev/null)"
+    echo "--- processor / SoC ---"
+    echo "Platform  : $(getprop ro.board.platform 2>/dev/null) / hardware=$(getprop ro.hardware 2>/dev/null)"
+    echo "Chipset   : $(getprop ro.chipname 2>/dev/null) / $(getprop ro.soc.model 2>/dev/null) / $(getprop ro.vendor.qti.hardware 2>/dev/null)"
+    echo "CPU       : $(grep -m1 -E '^Hardware|^Processor|^model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ *//')"
+    echo "CPU cores : $(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo '?')"
+    echo "ABIs      : $(getprop ro.product.cpu.abilist 2>/dev/null)"
+    echo "--- system / kernel ---"
     echo "Android   : $(getprop ro.build.version.release 2>/dev/null) / SDK $(getprop ro.build.version.sdk 2>/dev/null)"
-    echo "Build     : $(getprop ro.build.display.id 2>/dev/null)"
+    echo "Build     : $(getprop ro.build.display.id 2>/dev/null) / incremental=$(getprop ro.build.version.incremental 2>/dev/null)"
     echo "Kernel    : $(uname -a 2>/dev/null)"
+    echo "KernelRel : $(uname -r 2>/dev/null)"
     echo "PageSize  : $(getconf PAGESIZE 2>/dev/null || echo unknown)"
     echo "Selinux   : $(getenforce 2>/dev/null || echo unknown)"
     echo "--- module.prop ---"
@@ -83,6 +97,78 @@ if [ "$(id -u 2>/dev/null)" = "0" ]; then
 else
     record_res WARN "root_env" "not root (uid=$(id -u 2>/dev/null)), dmesg/sysfs/votable may be incomplete"
 fi
+
+# ------------------------------------------------------------
+# 1b. 设备树与充电 KO 适配快照（新机适配的输入采集）
+# ------------------------------------------------------------
+sec "1b. DEVICE TREE & CHARGER KO ADAPTATION"
+{
+    echo "--- uname -r / page size (decides KO variant) ---"
+    echo "uname_r  = $(uname -r 2>/dev/null || echo unknown)"
+    echo "pagesize = $(getconf PAGESIZE 2>/dev/null || echo unknown)"
+    echo "--- device tree: model & compatible ---"
+    for _dt in /proc/device-tree /sys/firmware/devicetree/base; do
+        [ -d "$_dt" ] || continue
+        echo "[$_dt]"
+        [ -r "$_dt/model" ]      && printf '  model      = %s\n' "$(tr '\0' ' ' < "$_dt/model" 2>/dev/null)"
+        [ -r "$_dt/compatible" ] && printf '  compatible = %s\n' "$(tr '\0' ' ' < "$_dt/compatible" 2>/dev/null)"
+    done
+    echo "--- lsmod (charging / thermal related) ---"
+    lsmod 2>/dev/null | grep -iE 'svooc|oplus|vooc|charger|thermal|cgcl|puc|battery' || echo "  <none or lsmod unavailable>"
+    echo "--- candidate KO vermagic (module-dir tools/ko) ---"
+    for _ko in "$MODDIR/tools/ko/"*.ko; do
+        [ -f "$_ko" ] || continue
+        printf '  %-32s vermagic=%s\n' "${_ko##*/}" "$(modinfo "$_ko" 2>/dev/null | awk -F: '/^vermagic/{gsub(/^ +/,"",$2);print $2}' || echo '?')"
+    done
+    echo "--- TZ_MAP currently in effect (from module param) ---"
+    echo "  cfg_tz_map = $(read_node "/sys/module/svooc_tune/parameters/cfg_tz_map" 2>/dev/null)"
+    echo "--- STOCK BASE/ODM THERMAL CONFIG (decrypted, source of CFG_CURVE) ---"
+    _crypt="$MODDIR/tools/horae_crypt"
+    _base_tmp="${OUT_LOG}.base.tmp"
+    # 找原厂基准配置：base 走 4 个候选路径，target 优先 odm horae_target*.conf
+    _base=""
+    for _p in /system_ext/etc/horae/horae.conf /vendor/etc/horae/horae.conf /odm/etc/horae/horae.conf /my_product/etc/horae/horae.conf; do
+        [ -f "$_p" ] && { _base="$_p"; break; }
+    done
+    _target=""
+    for _d in /odm/etc/horae /my_product/etc/horae /vendor/etc/horae /system_ext/etc/horae; do
+        for _f in "$_d"/horae_target*.conf; do
+            [ -f "$_f" ] && { _target="$_f"; break 2; }
+        done
+    done
+    if [ -x "$_crypt" ]; then
+        for _pair in "BASE:$_base" "TARGET:$_target"; do
+            _tag="${_pair%%:*}"; _src="${_pair#*:}"
+            if [ -n "$_src" ] && [ -f "$_src" ]; then
+                echo ">>> STOCK_$_tag = $_src ($(stat -c %s "$_src" 2>/dev/null || echo '?') bytes)"
+                if "$_crypt" dec "$_src" "$_base_tmp" 2>/dev/null; then
+                    cat "$_base_tmp" 2>/dev/null | head -c 30000 || echo "<unreadable>"
+                    echo
+                else
+                    echo "  <decrypt failed>"
+                fi
+            else
+                echo ">>> STOCK_$_tag = <absent>"
+            fi
+        done
+        rm -f "$_base_tmp" 2>/dev/null
+    else
+        echo "  <horae_crypt unavailable — cannot decrypt stock configs; base=$_base target=$_target>"
+    fi
+    echo "--- STOCK ODM CHARGING STEP TABLES (/odm/firmware/fastchg, source of CFG_CURVE) ---"
+    _odm_n=0
+    for _odir in /odm/firmware/fastchg /odm/firmware/fastchg/*; do
+        [ -d "$_odir" ] || continue
+        for _cname in charging_hyper_mode_config.txt charging_thermal_config_default.txt; do
+            [ -f "$_odir/$_cname" ] || continue
+            _odm_n=$((_odm_n + 1))
+            echo ">>> $_odir/$_cname ($(stat -c %s "$_odir/$_cname" 2>/dev/null || echo '?') bytes)"
+            cat "$_odir/$_cname" 2>/dev/null | head -c 30000 || echo "<unreadable>"
+            echo
+        done
+    done
+    [ "$_odm_n" -gt 0 ] || echo "  <no ODM fastchg step tables found under /odm/firmware/fastchg>"
+} >> "$BODY_TMP"
 
 # ------------------------------------------------------------
 # 2. 文件完整性、权限与脚本语法自检
@@ -297,6 +383,25 @@ sec "6. CHARGING, THERMAL & VOTABLE SNAPSHOT"
     done
     echo "--- horae / charger / thermal processes ---"
     ps -A 2>/dev/null | grep -iE 'horae|oplus_chg|charger|thermal_core' | grep -v grep || true
+    echo "--- all thermal zones (type | temp | in cfg_tz_map?) ---"
+    _cur_map=$(read_node "$SVOOC_PARAM/cfg_tz_map" 2>/dev/null)
+    [ "$_cur_map" = "<N/A>" ] && _cur_map=""
+    _tz_n=0
+    for _tz in /sys/class/thermal/thermal_zone*; do
+        [ -d "$_tz" ] || continue
+        _tz_n=$((_tz_n + 1))
+        _ttype=$(read_node "$_tz/type")
+        _ttemp=$(read_node "$_tz/temp")
+        _tc=$(awk -v t="$_ttemp" 'BEGIN{printf "%.1f", t/10}' 2>/dev/null || echo "?")
+        if [ -n "$_cur_map" ] && echo "$_cur_map" | tr ',' '\n' | grep -q "^${_ttype}:" 2>/dev/null; then
+            _mark="MATCHED"
+        else
+            _mark="not-in-map"
+        fi
+        printf '  %-18s type=%-22s temp=%sC  [%s]\n' "${_tz##*/}" "$_ttype" "$_tc" "$_mark"
+    done
+    [ "$_tz_n" -gt 0 ] || echo "  <no thermal_zone nodes found>"
+    echo "--- TZ_MAP hint: 'not-in-map' zones are unknown to current config; add only AP/board/PMIC zones, keep spoof=0 unless verified. ---"
 } >> "$BODY_TMP"
 
 # ------------------------------------------------------------
@@ -318,6 +423,42 @@ sec "7. PERSISTENCE, OWNERSHIP & OPLUS_LIB"
     [ -f "$STATE_DIR/ownership.list" ] && cat "$STATE_DIR/ownership.list" 2>/dev/null || echo "<missing>"
     echo "--- /data/oplus_lib ---"
     ls -laZ /data/oplus_lib 2>/dev/null || ls -la /data/oplus_lib 2>/dev/null || echo "<missing>"
+    echo "--- FULL curves/*.txt content (user custom curves) ---"
+    _cf_n=0
+    for _cf in "$STATE_DIR"/curves/*.txt; do
+        [ -f "$_cf" ] || continue
+        _cf_n=$((_cf_n + 1))
+        echo ">>> $_cf ($(stat -c %s "$_cf" 2>/dev/null || echo '?') bytes, mtime=$(stat -c '%y' "$_cf" 2>/dev/null || echo '?'))"
+        cat "$_cf" 2>/dev/null || echo "<unreadable>"
+    done
+    [ "$_cf_n" -gt 0 ] || echo "  <no curve .txt files>"
+    echo "--- horae overlay /data/oplus_lib/horae.conf (decrypted current effective JSON) ---"
+    _ovl="/data/oplus_lib/horae.conf"
+    _crypt="$MODDIR/tools/horae_crypt"
+    _ovl_tmp="${OUT_LOG}.ovl.tmp"
+    if [ -f "$_ovl" ] && [ -x "$_crypt" ]; then
+        if "$_crypt" dec "$_ovl" "$_ovl_tmp" 2>/dev/null; then
+            cat "$_ovl_tmp" 2>/dev/null | head -c 20000 || echo "<unreadable>"
+            echo
+        else
+            echo "  <decrypt failed — overlay present but horae_crypt could not decode it>"
+        fi
+        rm -f "$_ovl_tmp" 2>/dev/null
+    elif [ -f "$_ovl" ]; then
+        echo "  <overlay present, horae_crypt unavailable: $(ls -la "$_ovl" 2>/dev/null)>"
+    else
+        echo "  <no overlay — running on base/ODM config>"
+    fi
+    echo "--- MTK custom thermal config ---"
+    for _mtk in /data/vendor/thermal/custom/thermal.conf /vendor/etc/thermal/thermal.conf; do
+        if [ -r "$_mtk" ]; then
+            echo ">>> $_mtk"
+            cat "$_mtk" 2>/dev/null | head -c 8000 || echo "<unreadable>"
+            echo
+        fi
+    done
+    echo "--- User backups (gbackup_*) ---"
+    ls -1dt "$STATE_DIR"/gbackup_* 2>/dev/null | head -n 5 || echo "  <none>"
 } >> "$BODY_TMP"
 
 # ------------------------------------------------------------
@@ -327,6 +468,9 @@ sec "8. KERNEL DMESG, PSTORE & MODULE LOGS"
 {
     echo "--- dmesg (svooc/oplus_chg/horae/thermal, tail 200) ---"
     dmesg 2>/dev/null | grep -iE 'svooc_tune|oplus_chg|vooc|cgcl|puc|horae|thermal_core' | tail -n 200 || echo "<dmesg unavailable>"
+    echo "--- runtime voocphy current steps (max_curr/ap_curr/temp_curr/full_limit) ---"
+    dmesg 2>/dev/null | grep 'oplus_voocphy_set_fastchg_current:max_curr' | tail -n 12 \
+        || echo "  <no voocphy current-step log — charging idle or symbol not hit>"
     for _ps in /sys/fs/pstore/console-ramoops*; do
         [ -r "$_ps" ] || continue
         echo "--- pstore ($_ps, filtered tail 120) ---"
@@ -337,6 +481,30 @@ sec "8. KERNEL DMESG, PSTORE & MODULE LOGS"
         echo "--- tail -n 80 $_lf ---"
         tail -n 80 "$_lf" 2>/dev/null
     done
+} >> "$BODY_TMP"
+
+# ------------------------------------------------------------
+# 8b. FAS 内存日志快照（由 reload=2 触发落盘；无任何常驻节点/进程）
+# ------------------------------------------------------------
+sec "8b. FAS IN-MEMORY LOG SNAPSHOT"
+{
+    _faslog="/data/adb/horae_policy/fas_capture.log"
+    _reload="/sys/module/svooc_tune/parameters/reload"
+    # 导出前自动触发一次落盘：把内核内存环形缓冲写进 fas_capture.log。
+    # 仅当 ko 已加载、reload 可写时执行；FAS_LOG_EN=0 时内核返回 -EIO（无副作用、不建文件）。
+    if [ -w "$_reload" ]; then
+        echo 2 > "$_reload" 2>/dev/null
+        echo "  auto-dump triggered: echo 2 > $_reload"
+        sleep 0.2 2>/dev/null || true
+    else
+        echo "  (reload node not writable — module not loaded or FAS_LOG_EN=0, skip auto-dump)"
+    fi
+    if [ -r "$_faslog" ]; then
+        echo "--- $_faslog (tail 300, mtime=$(stat -c '%y' "$_faslog" 2>/dev/null || stat -f '%Sm' "$_faslog" 2>/dev/null || echo unknown)) ---"
+        tail -n 300 "$_faslog" 2>/dev/null || echo "<unreadable>"
+    else
+        echo "<no fas_capture.log — enable FAS_LOG_EN=1 then re-run diag (module needs reload after conf change)>"
+    fi
 } >> "$BODY_TMP"
 
 # ------------------------------------------------------------
@@ -353,6 +521,31 @@ sec "8. KERNEL DMESG, PSTORE & MODULE LOGS"
 } > "$OUT_LOG"
 rm -f "$BODY_TMP" 2>/dev/null
 
+# ------------------------------------------------------------
+# 打包为压缩包，放到用户可访问目录（与 .log 同目录），便于直接取出
+# ------------------------------------------------------------
+ARCHIVE=""
+_OUT_DIR=$(dirname "$OUT_LOG" 2>/dev/null || echo ".")
+_OUT_BASE=$(basename "$OUT_LOG" 2>/dev/null || echo "diag.log")
+# 优先：系统 zip（Android toybox 或用户安装）；cd 到目录用相对名，避免压缩包内嵌绝对路径
+if command -v zip >/dev/null 2>&1; then
+    _cand="${OUT_LOG%.log}.zip"
+    ( cd "$_OUT_DIR" 2>/dev/null && zip -q -j "$_cand" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
+fi
+# 兜底 1：busybox zip
+if [ -z "$ARCHIVE" ]; then
+    for _bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox "$(command -v busybox 2>/dev/null)"; do
+        [ -x "$_bb" ] || continue
+        _cand="${OUT_LOG%.log}.zip"
+        ( cd "$_OUT_DIR" 2>/dev/null && "$_bb" zip -q -j "$_cand" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand" && break
+    done
+fi
+# 兜底 2：tar.gz（用户目录放 .tar.gz，同样便于取出）
+if [ -z "$ARCHIVE" ] && command -v tar >/dev/null 2>&1; then
+    _cand="${OUT_LOG%.log}.tar.gz"
+    ( cd "$_OUT_DIR" 2>/dev/null && tar -czf "$_cand" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
+fi
+
 # 终端回显简洁摘要与日志路径
 echo "========================================"
 echo "  MyHorae 自动诊断完成"
@@ -361,5 +554,10 @@ echo "========================================"
 printf '%s' "$SUMMARY_LINES"
 echo "----------------------------------------"
 echo "日志文件已生成: $OUT_LOG"
+if [ -n "$ARCHIVE" ]; then
+    echo "压缩包已生成: $ARCHIVE"
+else
+    echo "压缩包已生成: <打包失败，仅 .log 可用: $OUT_LOG>"
+fi
 
 [ "$FAIL_CNT" -eq 0 ] || exit 1

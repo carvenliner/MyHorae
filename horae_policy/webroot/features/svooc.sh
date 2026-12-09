@@ -19,11 +19,12 @@ SVOOC_FAS_AP_GUARD_SLOPE_DEFAULT=6
 SVOOC_FAS_COLD_DELTA_DEFAULT=20
 SVOOC_FAS_SPOOF_TARGET_DEFAULT=350
 SVOOC_FAS_WIN_GAP_S_DEFAULT=30
+SVOOC_FAS_LOG_EN_DEFAULT=0
 
-# 构造加载时配置参数（cfg_tz_map + FAS 阈值），仅由 insmod 走 module_param 传入。
+# 构造加载时配置参数（cfg_tz_map + FAS 阈值 + 日志开关），仅由 insmod 走 module_param 传入。
 # 各值经白名单校验，无空格/特殊字符；用单个字符串展开为多个 argv（不用 set -- 以免污染位置参数）。
 svooc_boot_conf_args() {
-    SVOOC_BOOT_ARGS="cfg_tz_map=${TZ_MAP:-$SVOOC_TZ_MAP_DEFAULT} fas_ap_guard_delta=${FAS_AP_GUARD_DELTA:-$SVOOC_FAS_AP_GUARD_DELTA_DEFAULT} fas_ap_guard_abs=${FAS_AP_GUARD_ABS:-$SVOOC_FAS_AP_GUARD_ABS_DEFAULT} fas_ap_guard_slope=${FAS_AP_GUARD_SLOPE:-$SVOOC_FAS_AP_GUARD_SLOPE_DEFAULT} fas_cold_delta=${FAS_COLD_DELTA:-$SVOOC_FAS_COLD_DELTA_DEFAULT} fas_spoof_target_d10=${FAS_SPOOF_TARGET:-$SVOOC_FAS_SPOOF_TARGET_DEFAULT} fas_win_gap_s=${FAS_WIN_GAP_S:-$SVOOC_FAS_WIN_GAP_S_DEFAULT}"
+    SVOOC_BOOT_ARGS="cfg_tz_map=${TZ_MAP:-$SVOOC_TZ_MAP_DEFAULT} fas_ap_guard_delta=${FAS_AP_GUARD_DELTA:-$SVOOC_FAS_AP_GUARD_DELTA_DEFAULT} fas_ap_guard_abs=${FAS_AP_GUARD_ABS:-$SVOOC_FAS_AP_GUARD_ABS_DEFAULT} fas_ap_guard_slope=${FAS_AP_GUARD_SLOPE:-$SVOOC_FAS_AP_GUARD_SLOPE_DEFAULT} fas_cold_delta=${FAS_COLD_DELTA:-$SVOOC_FAS_COLD_DELTA_DEFAULT} fas_spoof_target_d10=${FAS_SPOOF_TARGET:-$SVOOC_FAS_SPOOF_TARGET_DEFAULT} fas_win_gap_s=${FAS_WIN_GAP_S:-$SVOOC_FAS_WIN_GAP_S_DEFAULT} fas_log_en=${FAS_LOG_EN:-$SVOOC_FAS_LOG_EN_DEFAULT}"
 }
 
 svooc_try_one() {
@@ -191,6 +192,7 @@ load_svooc_conf() {
             FAS_COLD_DELTA)     case "$_v" in ""|*[!0-9]*) ;; *) FAS_COLD_DELTA="$_v" ;; esac ;;
             FAS_SPOOF_TARGET)   case "$_v" in ""|*[!0-9]*) ;; *) FAS_SPOOF_TARGET="$_v" ;; esac ;;
             FAS_WIN_GAP_S)      case "$_v" in ""|*[!0-9]*) ;; *) FAS_WIN_GAP_S="$_v" ;; esac ;;
+            FAS_LOG_EN)         case "$_v" in 0|1) FAS_LOG_EN="$_v" ;; esac ;;
         esac
     done < "$SVOOC_CONF"
 }
@@ -277,6 +279,7 @@ cmd_svooc_tune_reload() {
     FAS_COLD_DELTA="$SVOOC_FAS_COLD_DELTA_DEFAULT"
     FAS_SPOOF_TARGET="$SVOOC_FAS_SPOOF_TARGET_DEFAULT"
     FAS_WIN_GAP_S="$SVOOC_FAS_WIN_GAP_S_DEFAULT"
+    FAS_LOG_EN="$SVOOC_FAS_LOG_EN_DEFAULT"
     if [ -f "$SVOOC_CONF" ]; then
         load_svooc_conf
     else
@@ -306,6 +309,7 @@ FAS_AP_GUARD_SLOPE=6
 FAS_COLD_DELTA=20
 FAS_SPOOF_TARGET=350
 FAS_WIN_GAP_S=30
+FAS_LOG_EN=0
 EOF
     fi
     # 优先从普通充电分协议曲线文件提取 SVOOC / PPS / UFCS 独立曲线
@@ -354,7 +358,8 @@ EOF
     echo "$ENABLE" > "$SVOOC_PARAM/enable" || { echo "ERR: write enable failed"; exit 1; }
     svooc_sync_proto_votables "$ENABLE" "${PROTO_MODE:-0}"
     echo "OK: svooc_tune reloaded (enable=$ENABLE mode=${CTRL_MODE:-1} target=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} cool=${COOL_HYST:-10} stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-700})"
-    echo "NOTE: TZ_MAP/FAS 为加载时配置，修改后需重启设备（重新 insmod）才生效。"
+    echo "NOTE: TZ_MAP/FAS/FAS_LOG_EN 为加载时配置，修改后需重启设备（重新 insmod）才生效。"
+    echo "NOTE: FAS 日志导出需 FAS_LOG_EN=1；点 WebUI 一键诊断会自动触发落盘到 fas_capture.log（手动等价: echo 2 > /sys/module/svooc_tune/parameters/reload）。"
 }
 
 svooc_sync_proto_votables() {
@@ -433,6 +438,7 @@ cmd_svooc_tune_apply() {
     FAS_COLD_DELTA="$SVOOC_FAS_COLD_DELTA_DEFAULT"
     FAS_SPOOF_TARGET="$SVOOC_FAS_SPOOF_TARGET_DEFAULT"
     FAS_WIN_GAP_S="$SVOOC_FAS_WIN_GAP_S_DEFAULT"
+    FAS_LOG_EN="$SVOOC_FAS_LOG_EN_DEFAULT"
     [ -f "$SVOOC_CONF" ] && load_svooc_conf
     mkdir -p /data/adb/horae_policy 2>/dev/null
     cat > "$SVOOC_CONF.tmp" <<EOF
@@ -461,6 +467,7 @@ FAS_AP_GUARD_SLOPE=$FAS_AP_GUARD_SLOPE
 FAS_COLD_DELTA=$FAS_COLD_DELTA
 FAS_SPOOF_TARGET=$FAS_SPOOF_TARGET
 FAS_WIN_GAP_S=$FAS_WIN_GAP_S
+FAS_LOG_EN=$FAS_LOG_EN
 EOF
     mv -f "$SVOOC_CONF.tmp" "$SVOOC_CONF"
     if [ -d "$SVOOC_PARAM" ] || [ -f "$SVOOC_KO" ]; then

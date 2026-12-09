@@ -6,6 +6,7 @@
 /* ---- includes ---- */
 #include <linux/atomic.h>
 #include <linux/irqflags.h>
+#include <linux/stdarg.h>
 #include <linux/kernel.h>
 #include <linux/kprobes.h>
 #include <linux/ktime.h>
@@ -48,6 +49,9 @@
 #define CPA_PROTO_UFCS 4
 #define MAX_TZ_RULES 16
 #define TZ_NAME_MAX  24
+/* FAS in-memory ring log: written in atomic context, dumped to file on reload=2. */
+#define FAS_LOG_CAP  65536
+#define FAS_LOG_LINE 512
 #define TZ_MAP_LEN   384
 
 /* ---- types ---- */
@@ -317,6 +321,10 @@ extern const struct kernel_param_ops vp_ok_ops;
 extern const struct kernel_param_ops status_ops;
 extern const struct kernel_param_ops fas_diag_ops;
 extern const struct kernel_param_ops hw_raw_ops;
+extern int fas_log_en;
+extern char fas_log_buf[FAS_LOG_CAP];
+extern size_t fas_log_len;
+extern spinlock_t fas_log_lock;
 extern struct kprobe voocphy_kp;
 extern struct kretprobe cgcl_krp;
 extern struct kretprobe puc_krp;
@@ -366,6 +374,8 @@ void fas_reset_locked(void);
 int calc_chan_delta_ma(int real_temp, int slope_min, int target_temp, int kp_down, int kp_up, int max_drop, int max_rise_warm, int max_rise_cold, bool cold_zone);
 int fas_step_locked(u64 now_ns, int raw_stemp, int btemp, int cur_max_100, int hw_cap_100);
 void fas_maybe_log_unlocked(const char *tag, u64 now_ns, int st, int bt, int out_ma, int ieq_ma, int delta, int hw_cap_ma, int sb, int ss, int sa, int ext, int limit, bool force_log);
+void fas_log_write(const char *fmt, ...);
+int fas_log_dump_to_file(void);
 bool temp_cooldown_active(int stemp, int btemp);
 void psy_poll_fn(struct work_struct *work);
 int enable_set(const char *val, const struct kernel_param *kp);

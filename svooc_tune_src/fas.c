@@ -1,4 +1,81 @@
 #include "svooc_tune.h"
+#include <linux/fs.h>
+
+/* ---- FAS in-memory ring log ----
+ * Written in atomic context (kprobe handler) via spinlock; dumped to a plain
+ * file on reload=2 from process context. No sysfs/proc node, no daemon, no polling.
+ * fas_log_en=0 (default): completely silent, zero overhead.
+ */
+void fas_log_write(const char *fmt, ...)
+{
+	va_list args;
+	char line[FAS_LOG_LINE];
+	int n, payload;
+	unsigned long flags;
+	size_t pos;
+	u64 now_ns;
+
+	if (!READ_ONCE(fas_log_en))
+		return;
+	now_ns = ktime_get_boottime_ns();
+	n = scnprintf(line, sizeof(line), "[%llums] ",
+		      (unsigned long long)(now_ns / 1000000ULL));
+	va_start(args, fmt);
+	payload = vscnprintf(line + n, sizeof(line) - n, fmt, args);
+	va_end(args);
+	if (payload <= 0)
+		return;
+	n += payload;
+
+	spin_lock_irqsave(&fas_log_lock, flags);
+	pos = fas_log_len % FAS_LOG_CAP;
+	{
+		int i;
+		for (i = 0; i < n; i++) {
+			fas_log_buf[pos] = line[i];
+			pos = (pos + 1) % FAS_LOG_CAP;
+		}
+	}
+	fas_log_len += n;
+	spin_unlock_irqrestore(&fas_log_lock, flags);
+}
+
+int fas_log_dump_to_file(void)
+{
+	static const char path[] = "/data/adb/horae_policy/fas_capture.log";
+	struct file *filp;
+	loff_t pos = 0;
+	size_t total, start, n1, n2;
+	unsigned long flags;
+	int ret;
+
+	if (!READ_ONCE(fas_log_en))
+		return -EINVAL;
+
+	spin_lock_irqsave(&fas_log_lock, flags);
+	if (fas_log_len > FAS_LOG_CAP) {
+		start = fas_log_len % FAS_LOG_CAP;
+		total = FAS_LOG_CAP;
+	} else {
+		start = 0;
+		total = fas_log_len;
+	}
+	n1 = min(total, (size_t)(FAS_LOG_CAP - start));
+	n2 = total - n1;
+	spin_unlock_irqrestore(&fas_log_lock, flags);
+
+	if (total == 0)
+		return -ENODATA;
+
+	filp = filp_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (IS_ERR(filp))
+		return PTR_ERR(filp);
+	ret = (int)kernel_write(filp, fas_log_buf + start, n1, &pos);
+	if (ret >= 0 && n2 > 0)
+		ret = (int)kernel_write(filp, fas_log_buf, n2, &pos);
+	filp_close(filp, NULL);
+	return ret < 0 ? ret : 0;
+}
 
 int vcmp_cell_mv(int vbat_mv)
 {
@@ -558,6 +635,12 @@ void fas_maybe_log_unlocked(const char *tag, u64 now_ns, int st, int bt,
 		sb, ss, sa, atomic_read(&g_cached_pwr_mw) / 1000,
 		atomic_read(&g_cached_vbat), get_vfull_mv(), atomic_read(&g_cached_ibat_ma),
 		atomic_read(&g_is_dual_cell), ext, limit, delta, out_ma, ieq_ma, hw_cap_ma);
+	/* 内存环形日志：与 dmesg 同源同限流；fas_log_en=0 时 fas_log_write 立即返回 */
+	fas_log_write("[%s] st=%d bt=%d ap=%d(p%d) slope=%d/%d/%d pwr=%dW vbat=%d/%d ibat=%d dual=%d ext=%d lim=%d d=%d out=%d ieq=%d cap=%d\n",
+		tag, st, bt, atomic_read(&g_cached_ap_temp), atomic_read(&g_ap_tz_prio),
+		sb, ss, sa, atomic_read(&g_cached_pwr_mw) / 1000,
+		atomic_read(&g_cached_vbat), get_vfull_mv(), atomic_read(&g_cached_ibat_ma),
+		atomic_read(&g_is_dual_cell), ext, limit, delta, out_ma, ieq_ma, hw_cap_ma);
 }
 
 bool temp_cooldown_active(int stemp, int btemp)
@@ -726,9 +809,12 @@ void psy_poll_fn(struct work_struct *work)
 
 		atomic_set(&g_fault_mask, FAULT_UNPLUG);
 		g_bypass_clear_ticks = 0;
-		if (!was_bypass)
+		if (!was_bypass) {
 			pr_info("svooc_tune: bypass ON (unplug/not_charging, soc=%d bt=%d vbat=%d)\n",
 				cur_soc, cur_btemp, cur_vbat);
+			fas_log_write("BYPASS ON (unplug/not_charging, soc=%d bt=%d vbat=%d)\n",
+				cur_soc, cur_btemp, cur_vbat);
+		}
 		if (++g_unplug_ticks >= 2) {
 			g_had_hard_fault = false;
 			atomic_set(&sm_stemp_latched, 0);
@@ -788,9 +874,12 @@ void psy_poll_fn(struct work_struct *work)
 				fas_reset_locked();
 			fas_limit_reason = LIMIT_SAFE_BYPASS;
 			tune_unlock(flags);
-			if (!was_bypass)
+			if (!was_bypass) {
 				pr_info("svooc_tune: bypass ON (fault=%#x soc=%d/%d st=%d bt=%d ap=%d/%d vbat=%d)\n",
 					fmask, cur_soc, stop_s, st, bt, ap_t, ap_ceil, cur_vbat);
+				fas_log_write("BYPASS ON (fault=%#x soc=%d/%d st=%d bt=%d ap=%d/%d vbat=%d)\n",
+					fmask, cur_soc, stop_s, st, bt, ap_t, ap_ceil, cur_vbat);
+			}
 		} else if (atomic_read(&g_safe_bypass)) {
 			int cur_out;
 
@@ -803,6 +892,8 @@ void psy_poll_fn(struct work_struct *work)
 				g_bypass_clear_ticks = 0;
 				g_had_hard_fault = false;
 				pr_info("svooc_tune: bypass OFF (ready, soc=%d st=%d bt=%d ap=%d vbat=%d dual=%d)\n",
+					cur_soc, st, bt, ap_t, cur_vbat, atomic_read(&g_is_dual_cell));
+				fas_log_write("BYPASS OFF (ready, soc=%d st=%d bt=%d ap=%d vbat=%d dual=%d)\n",
 					cur_soc, st, bt, ap_t, cur_vbat, atomic_read(&g_is_dual_cell));
 			}
 		}
