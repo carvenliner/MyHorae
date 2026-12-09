@@ -285,21 +285,21 @@ EOF
     echo "$MAX_SLOPE" > "$SVOOC_PARAM/max_slope" || { echo "ERR: write max_slope failed"; exit 1; }
     echo "$MAX_SAFE_TEMP" > "$SVOOC_PARAM/max_safe_temp" || { echo "ERR: write max_safe_temp failed"; exit 1; }
     echo "$BATT_MAX_TEMP" > "$SVOOC_PARAM/batt_max_temp" || { echo "ERR: write batt_max_temp failed"; exit 1; }
-    [ -w "$SVOOC_PARAM/cool_hyst" ] && echo "${COOL_HYST:-15}" > "$SVOOC_PARAM/cool_hyst" 2>/dev/null || true
+    [ -w "$SVOOC_PARAM/cool_hyst" ] && echo "${COOL_HYST:-10}" > "$SVOOC_PARAM/cool_hyst" 2>/dev/null || true
     echo "$STOP_SOC" > "$SVOOC_PARAM/stop_soc" || { echo "ERR: write stop_soc failed"; exit 1; }
-    [ -w "$SVOOC_PARAM/ap_max_temp" ] && echo "${AP_MAX_TEMP:-680}" > "$SVOOC_PARAM/ap_max_temp" 2>/dev/null || true
-    [ -w "$SVOOC_PARAM/bypass_led_on" ] && echo "${BYPASS_LED:-0}" > "$SVOOC_PARAM/bypass_led_on" 2>/dev/null || true
+    [ -w "$SVOOC_PARAM/ap_max_temp" ] && echo "${AP_MAX_TEMP:-700}" > "$SVOOC_PARAM/ap_max_temp" 2>/dev/null || true
+    [ -w "$SVOOC_PARAM/bypass_led_on" ] && echo "${BYPASS_LED:-1}" > "$SVOOC_PARAM/bypass_led_on" 2>/dev/null || true
     [ -w "$SVOOC_PARAM/bypass_smart_chg" ] && echo "${BYPASS_SMART:-1}" > "$SVOOC_PARAM/bypass_smart_chg" 2>/dev/null || true
     [ -w "$SVOOC_PARAM/bypass_full_limit" ] && echo "${BYPASS_FULL:-1}" > "$SVOOC_PARAM/bypass_full_limit" 2>/dev/null || true
     [ -w "$SVOOC_PARAM/ctrl_mode" ] && echo "${CTRL_MODE:-1}" > "$SVOOC_PARAM/ctrl_mode" 2>/dev/null || true
-    [ -w "$SVOOC_PARAM/target_temp" ] && echo "${TARGET_TEMP:-425}" > "$SVOOC_PARAM/target_temp" 2>/dev/null || true
-    [ -w "$SVOOC_PARAM/pid_profile" ] && echo "${PID_PROFILE:-1}" > "$SVOOC_PARAM/pid_profile" 2>/dev/null || true
+    [ -w "$SVOOC_PARAM/target_temp" ] && echo "${TARGET_TEMP:-440}" > "$SVOOC_PARAM/target_temp" 2>/dev/null || true
+    [ -w "$SVOOC_PARAM/pid_profile" ] && echo "${PID_PROFILE:-2}" > "$SVOOC_PARAM/pid_profile" 2>/dev/null || true
     [ -w "$SVOOC_PARAM/proto_mode" ] && echo "${PROTO_MODE:-0}" > "$SVOOC_PARAM/proto_mode" 2>/dev/null || true
     [ -w "$SVOOC_PARAM/debug_log" ] && echo "${DEBUG_LOG:-1}" > "$SVOOC_PARAM/debug_log" 2>/dev/null || true
     echo "1" > "$SVOOC_PARAM/reload" || { echo "ERR: kernel reload rejected"; exit 1; }
     echo "$ENABLE" > "$SVOOC_PARAM/enable" || { echo "ERR: write enable failed"; exit 1; }
     svooc_sync_proto_votables "$ENABLE" "${PROTO_MODE:-0}"
-    echo "OK: svooc_tune reloaded (enable=$ENABLE mode=${CTRL_MODE:-1} target=${TARGET_TEMP:-425} prof=${PID_PROFILE:-1} proto=${PROTO_MODE:-0} cool=${COOL_HYST:-15} stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-680})"
+    echo "OK: svooc_tune reloaded (enable=$ENABLE mode=${CTRL_MODE:-1} target=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} cool=${COOL_HYST:-10} stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-700})"
 }
 
 svooc_sync_proto_votables() {
