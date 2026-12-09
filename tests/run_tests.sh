@@ -336,6 +336,54 @@ else
     fail "T12 PPS/UFCS separation or CLI bounds test failed: res='$T12_RES' cli_ok=$T12_CLI_OK"
 fi
 
+# ------------------------------------------------------------
+# T13: 加载时配置 TZ_MAP/FAS 白名单解析、防注入、越界与 insmod 传参
+# ------------------------------------------------------------
+CONF_BOOT="$TMP_DIR/boot.conf"
+printf 'TZ_MAP="ap_ntc:5:1,soc_max:2:0"\r\nFAS_COLD_DELTA=25\nFAS_SPOOF_TARGET=360\n' > "$CONF_BOOT"
+T13_OK=$(
+    SVOOC_CONF="$CONF_BOOT"
+    . "$MOD_DIR/webroot/features/svooc.sh"
+    load_svooc_conf
+    printf '%s|%s|%s' "$TZ_MAP" "$FAS_COLD_DELTA" "$FAS_SPOOF_TARGET"
+)
+# 注入与非法字符必须被拒（保留默认）
+printf 'TZ_MAP="ap_ntc:5:1;touch %s"\nFAS_COLD_DELTA=abc\n' "$TMP_DIR/pwn13" > "$CONF_BOOT"
+T13_BAD=$(
+    SVOOC_CONF="$CONF_BOOT"
+    TZ_MAP="DEFAULT"
+    FAS_COLD_DELTA=99
+    . "$MOD_DIR/webroot/features/svooc.sh"
+    load_svooc_conf
+    printf '%s|%s' "$TZ_MAP" "$FAS_COLD_DELTA"
+)
+# insmod 传参必须携带 cfg_tz_map 与全部 FAS 键（用干净 sh -c 避免测试框架 IFS 继承）
+SIM_ARGV="$TMP_DIR/argv13.log"
+SIM_KO="$TMP_DIR/ko13.ko"; : > "$SIM_KO"
+sh -c '
+    SIM_ARGV="$1"; MOD_DIR="$2"; SIM_KO="$3"
+    mock_insmod13() { for a in "$@"; do printf "%s\n" "$a"; done > "$SIM_ARGV"; return 0; }
+    SVOOC_INSMOD_BIN="mock_insmod13"
+    SVOOC_STATE_DIR="$(dirname "$SIM_ARGV")"
+    _KFULL="6.6.0-test"
+    _TRY_FILE="$SVOOC_STATE_DIR/ko_trying"
+    _BAD_FILE="$SVOOC_STATE_DIR/ko_bad.list"
+    _GOOD_FILE="$SVOOC_STATE_DIR/ko_good"
+    TZ_MAP="ap_ntc:5:1"
+    . "$MOD_DIR/webroot/features/svooc.sh"
+    svooc_boot_conf_args
+    svooc_try_one "$SIM_KO"
+' sh "$SIM_ARGV" "$MOD_DIR" "$SIM_KO"
+T13_ARGV=$(grep -cE '^(cfg_tz_map|fas_)' "$SIM_ARGV" 2>/dev/null || echo 0)
+if [ -e "$TMP_DIR/pwn13" ]; then
+    fail "T13 TZ_MAP command injection executed!"
+elif [ "$T13_OK" = "ap_ntc:5:1,soc_max:2:0|25|360" ] && \
+   [ "$T13_BAD" = "DEFAULT|99" ] && [ "$T13_ARGV" = "7" ]; then
+    pass "T13 boot-time TZ_MAP/FAS allowlist parse, injection-safe, rejects malformed, insmod carries 7 args"
+else
+    fail "T13 boot config test failed: ok='$T13_OK' bad='$T13_BAD' argv_count='$T13_ARGV'"
+fi
+
 log_line "========================================"
 log_line "Summary: PASS=$PASS  FAIL=$FAIL"
 

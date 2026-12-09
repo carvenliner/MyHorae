@@ -74,6 +74,20 @@ module_param_string(cfg_puc_curve, cfg_puc_curve, sizeof(cfg_puc_curve), 0644);
 MODULE_PARM_DESC(cfg_puc_curve, "PPS curve: temp01:ma[:hyst01],... (empty = fallback cfg_ufcs_curve/cfg_curve)");
 module_param_string(cfg_ufcs_curve, cfg_ufcs_curve, sizeof(cfg_ufcs_curve), 0644);
 MODULE_PARM_DESC(cfg_ufcs_curve, "UFCS curve: temp01:ma[:hyst01],... (empty = fallback cfg_puc_curve/cfg_curve)");
+module_param_string(cfg_tz_map, cfg_tz_map, sizeof(cfg_tz_map), 0444);
+MODULE_PARM_DESC(cfg_tz_map, "thermal zone allowlist name:prio:spoof[,...] (load-time once; spoof only on trusted names)");
+module_param(fas_ap_guard_delta, int, 0444);
+MODULE_PARM_DESC(fas_ap_guard_delta, "FAS: AP-batt delta to flag external heat in 0.1C (load-time once)");
+module_param(fas_ap_guard_abs, int, 0444);
+MODULE_PARM_DESC(fas_ap_guard_abs, "FAS: AP absolute temp threshold in 0.1C (load-time once)");
+module_param(fas_ap_guard_slope, int, 0444);
+MODULE_PARM_DESC(fas_ap_guard_slope, "FAS: AP slope threshold in 0.1C/min (load-time once)");
+module_param(fas_cold_delta, int, 0444);
+MODULE_PARM_DESC(fas_cold_delta, "FAS: cold-zone判定 target-batt delta in 0.1C (load-time once)");
+module_param(fas_spoof_target_d10, int, 0444);
+MODULE_PARM_DESC(fas_spoof_target_d10, "FAS: AP zone spoof target in 0.1C (load-time once)");
+module_param(fas_win_gap_s, int, 0444);
+MODULE_PARM_DESC(fas_win_gap_s, "FAS: thermal window gap reset in seconds (load-time once)");
 int enable_set(const char *val, const struct kernel_param *kp)
 {
 	bool v = false;
@@ -225,6 +239,60 @@ int parse_curve_str(const char *s, struct curve_tbl *out)
 	}
 	out->n_pts = n;
 	return n;
+}
+
+/* 解析温区白名单字符串：name:prio:spoof[,name:prio:spoof...]
+ * name 仅允许 [A-Za-z0-9_-]，长度 1..TZ_NAME_MAX-1；
+ * prio 0..9；spoof 0/1。任一非法即整串拒绝（fail-closed）。 */
+int parse_tz_map_str(const char *s, struct tz_rule *out, int max_n)
+{
+	const char *p = s;
+	int n = 0;
+
+	while (*p && n < max_n) {
+		const char *name;
+		int len = 0, prio, spoof;
+
+		while (*p == ' ' || *p == ',' || *p == '\n' || *p == '\r')
+			p++;
+		if (!*p)
+			break;
+		name = p;
+		while (*p && *p != ':' && *p != ',' && *p != ' ' &&
+		       *p != '\n' && *p != '\r') {
+			char c = *p;
+
+			if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			      (c >= '0' && c <= '9') || c == '_' || c == '-'))
+				return -EINVAL;
+			if (++len >= TZ_NAME_MAX)
+				return -EINVAL;
+			p++;
+		}
+		if (!len || *p != ':')
+			return -EINVAL;
+		p++;
+		if (*p < '0' || *p > '9')
+			return -EINVAL;
+		prio = *p - '0';
+		p++;
+		if (*p != ':')
+			return -EINVAL;
+		p++;
+		if (*p != '0' && *p != '1')
+			return -EINVAL;
+		spoof = *p - '0';
+		p++;
+		if (*p && *p != ',' && *p != ' ' && *p != '\n' && *p != '\r')
+			return -EINVAL;
+
+		memcpy(out[n].name, name, len);
+		out[n].name[len] = '\0';
+		out[n].prio = prio;
+		out[n].spoof = (bool)spoof;
+		n++;
+	}
+	return n > 0 ? n : -EINVAL;
 }
 
 int reload_set(const char *val, const struct kernel_param *kp)

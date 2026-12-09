@@ -569,20 +569,8 @@
       <div style="display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--md-outline-variant);font-size:12px" oninput="chgMarkPending()">
 
         <div class="slider-box" style="margin:0;display:flex;flex-direction:column;gap:10px">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <span style="font-size:12px;color:var(--md-on-surface-variant)" title="左右切换调度策略：FAS (温度优先) 平滑控温；探进模式 (功率优先) 低温满功率冲刺、按温升阶梯探进">调度模式</span>
-            <input type="hidden" id="svCtrlModeSelect" value="1">
-            <div class="md-seg-switch" id="svModeSegWrap" title="左右切换 FAS (温度优先) 或 探进模式 (功率优先)">
-              <button type="button" class="md-seg-opt active" id="svBtnModeFas" onclick="svSetCtrlMode(1, true)">
-                <span class="seg-dot"></span>
-                <span>FAS (温度优先)</span>
-              </button>
-              <button type="button" class="md-seg-opt" id="svBtnModeCurve" onclick="svSetCtrlMode(0, true)">
-                <span class="seg-dot"></span>
-                <span>探进模式 (功率优先)</span>
-              </button>
-            </div>
-          </div>
+          <!-- HIDE_PROBE_MODE: 探进模式入口已移除，调度策略固定 FAS；保留 hidden input 供部署读取 -->
+          <input type="hidden" id="svCtrlModeSelect" value="1">
 
           <div id="svFasBox" style="display:flex;flex-direction:column;gap:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb, var(--md-primary) 7%, transparent);border:1px solid color-mix(in srgb, var(--md-primary) 22%, transparent)">
             <div>
@@ -616,26 +604,12 @@
             <div id="svFasTelemetry" style="font-size:11px;color:var(--md-on-surface-variant);line-height:1.45">FAS 待机 · 自动屏蔽外部软限流（严格保留旁路充电与红线）</div>
           </div>
 
-          <div id="svProbeBox" style="display:none;flex-direction:column;gap:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb, var(--md-primary) 7%, transparent);border:1px solid color-mix(in srgb, var(--md-primary) 22%, transparent)">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <span style="color:var(--md-on-surface-variant);font-size:11.5px" title="温度单位为 0.1°C（如 405 代表 40.5°C），按温度升序排列；首档满跑硬件/电压上限">温控阶梯 (0.1°C:档位)</span>
-              <input type="text" id="svStepsInput" class="num-input" style="flex:1;min-width:170px;text-align:left;padding:4px 8px" value="405:22,415:18,425:15,435:12" placeholder="405:22,415:18,425:15,435:12">
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
-              <label style="display:flex;flex-direction:column;gap:2px" title="温度稳住后需持续等待的秒数，满足后才试探升一档">
-                <span style="color:var(--md-on-surface-variant);font-size:11px">升档等待(秒)</span>
-                <input type="number" id="svHoldInput" class="num-input" value="12" min="2" max="120">
-              </label>
-              <label style="display:flex;flex-direction:column;gap:2px" title="壳温需低于上一档阈值至少该温差，才允许回升档位">
-                <span style="color:var(--md-on-surface-variant);font-size:11px">降温回差(°C)</span>
-                <input type="number" id="svHystInput" class="num-input" value="1.0" min="0.1" max="3" step="0.1">
-              </label>
-              <label style="display:flex;flex-direction:column;gap:2px" title="允许试探升档的最大壳温升速（°C/分钟）">
-                <span style="color:var(--md-on-surface-variant);font-size:11px">温升上限(°C/分)</span>
-                <input type="number" id="svSlopeInput" class="num-input" value="1.5" min="0.1" max="10" step="0.1">
-              </label>
-            </div>
-            <div id="svProbeTelemetry" style="font-size:11px;color:var(--md-on-surface-variant);line-height:1.45">探进待机 · 低温段优先拉满硬件/电压上限，升温逐档回落，降温企稳后自动试探升档</div>
+          <!-- HIDE_PROBE_MODE: 探进模式 UI 已隐藏。保留以下 input 仅为兼容部署命令构造，FAS 模式下不生效 -->
+          <div style="display:none">
+            <input type="text" id="svStepsInput" value="405:22,415:18,425:15,435:12">
+            <input type="number" id="svHoldInput" value="12">
+            <input type="number" id="svHystInput" value="1.0">
+            <input type="number" id="svSlopeInput" value="1.5">
           </div>
 
           <div>
@@ -919,13 +893,12 @@
     <div class="modal-hdr">
       <div>
         <div class="modal-title">充电调度指南与模式说明</div>
-        <div class="modal-sub">理解两种调度模式与五重安全红线，找准瓶颈再调参</div>
+        <div class="modal-sub">理解 FAS 调度模式与五重安全红线，找准瓶颈再调参</div>
       </div>
     </div>
     <div style="background:var(--md-surface-container);border-radius:16px;padding:13px 14px;font-size:12.5px;line-height:1.7;color:var(--md-on-surface-variant);margin-bottom:14px;max-height:60vh;overflow-y:auto">
-      <div style="font-weight:700;color:var(--md-on-surface)">一、两种调度模式怎么选？</div>
-      <div style="margin-top:6px">① <b style="color:var(--md-on-surface)">FAS（温度优先 · 推荐日常/边玩边充）</b>：三通道闭环平滑控温（融合壳温 + 电芯 + 主板温度与实时温升斜率），自动贴着设定的<b style="color:var(--md-on-surface)">目标控温</b>平滑加减电流，避免功率大起大落。<br>· <b style="color:var(--md-on-surface)">控温风格</b>：<code>温柔</code>（护电池，保底 1.2A）、<code>均衡</code>（兼顾速度，保底 1.8A）、<code>激进</code>（快充优先，保底 2.2A）。</div>
-      <div style="margin-top:7px">② <b style="color:var(--md-on-surface)">探进模式（功率优先 · 推荐冲刺快充）</b>：低温段直接拉满当前协议的硬件/电压上限全力冲刺；温度越过<b style="color:var(--md-on-surface)">温控阶梯</b>阈值后立即逐档回落；待降温达到<b style="color:var(--md-on-surface)">降温回差</b>、稳定满<b style="color:var(--md-on-surface)">升档等待</b>且温升低于<b style="color:var(--md-on-surface)">温升上限</b>时，自动试探升档。</div>
+      <div style="font-weight:700;color:var(--md-on-surface)">一、FAS 调度模式怎么用？</div>
+      <div style="margin-top:6px"><b style="color:var(--md-on-surface)">FAS（温度优先 · 日常/边玩边充）</b>：三通道闭环平滑控温（融合壳温 + 电芯 + 主板温度与实时温升斜率），自动贴着设定的<b style="color:var(--md-on-surface)">目标控温</b>平滑加减电流，避免功率大起大落。<br>· <b style="color:var(--md-on-surface)">控温风格</b>：<code>温柔</code>（护电池，保底 1.2A）、<code>均衡</code>（兼顾速度，保底 1.8A）、<code>激进</code>（快充优先，保底 2.2A）。</div>
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">二、为什么有时功率上不去？</div>
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">高压恒压段（<code>LIMIT_OEM_CV</code>）</b>：电量偏高或电芯电压达到 <code>≥ 4.32V</code> 时进入原厂恒压阶梯 <code>cur_max</code>，属于正常保护降流，不可强行突破（否则会顶穿 4.55V 触发断充掉 0W）。</div>
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">壳温 vs 电芯温度</b>：电荷泵发热会让后壳拟合温度高于电池温度；若壳温逼近目标/红线，可适当调高<b style="color:var(--md-on-surface)">目标控温</b>或在「温控策略」微调壳温拟合。</div>

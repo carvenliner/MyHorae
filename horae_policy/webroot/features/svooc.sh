@@ -5,6 +5,27 @@
 SVOOC_STATE_DIR="${SVOOC_STATE_DIR:-/data/adb/horae_policy}"
 SVOOC_INSMOD_BIN="${SVOOC_INSMOD_BIN:-insmod}"
 
+# HIDE_PROBE_MODE: 隐藏探进模式，无论 conf/前端传何值都强制 FAS (ctrl_mode=1)。
+# 想恢复探进模式：仅需把本行默认值从 1 改为 0（三处钳制共用此变量），
+# 并按 HIDE_PROBE_MODE 标记恢复 index.html / app.js 的 UI。
+HIDE_PROBE_MODE="${HIDE_PROBE_MODE:-1}"
+
+# 加载时一次性配置（cfg_tz_map + FAS 阈值）：由 insmod 传参，模块 init 解析一次，之后只读。
+# 默认表与内核内置一致；前端不暴露这些键，apply 重写 conf 时会保留用户手改值。
+SVOOC_TZ_MAP_DEFAULT='ap_ntc:5:1,sys-therm-0:4:1,quiet-therm:4:1,xo-therm:4:1,board_temp:4:1,pm7550ba_tz:3:1,pm8550b_tz:3:1,pm8550_tz:3:1,pmk8550_tz:3:1,soc_max:2:0,mtktscpu:2:0'
+SVOOC_FAS_AP_GUARD_DELTA_DEFAULT=100
+SVOOC_FAS_AP_GUARD_ABS_DEFAULT=520
+SVOOC_FAS_AP_GUARD_SLOPE_DEFAULT=6
+SVOOC_FAS_COLD_DELTA_DEFAULT=20
+SVOOC_FAS_SPOOF_TARGET_DEFAULT=350
+SVOOC_FAS_WIN_GAP_S_DEFAULT=30
+
+# 构造加载时配置参数（cfg_tz_map + FAS 阈值），仅由 insmod 走 module_param 传入。
+# 各值经白名单校验，无空格/特殊字符；用单个字符串展开为多个 argv（不用 set -- 以免污染位置参数）。
+svooc_boot_conf_args() {
+    SVOOC_BOOT_ARGS="cfg_tz_map=${TZ_MAP:-$SVOOC_TZ_MAP_DEFAULT} fas_ap_guard_delta=${FAS_AP_GUARD_DELTA:-$SVOOC_FAS_AP_GUARD_DELTA_DEFAULT} fas_ap_guard_abs=${FAS_AP_GUARD_ABS:-$SVOOC_FAS_AP_GUARD_ABS_DEFAULT} fas_ap_guard_slope=${FAS_AP_GUARD_SLOPE:-$SVOOC_FAS_AP_GUARD_SLOPE_DEFAULT} fas_cold_delta=${FAS_COLD_DELTA:-$SVOOC_FAS_COLD_DELTA_DEFAULT} fas_spoof_target_d10=${FAS_SPOOF_TARGET:-$SVOOC_FAS_SPOOF_TARGET_DEFAULT} fas_win_gap_s=${FAS_WIN_GAP_S:-$SVOOC_FAS_WIN_GAP_S_DEFAULT}"
+}
+
 svooc_try_one() {
     _cand="$1"
     [ -f "$_cand" ] || return 1
@@ -14,7 +35,10 @@ svooc_try_one() {
     fi
     printf '%s\n' "$_key" > "$_TRY_FILE" 2>/dev/null
     sync 2>/dev/null || true
-    "$SVOOC_INSMOD_BIN" "$_cand" 2>/dev/null
+    # 加载时一次性传参：配置参数作为 insmod argv，模块 init 解析一次。
+    # 用未加引号的 $SVOOC_BOOT_ARGS 展开为多个 argv（各值已做白名单校验，无空格/特殊字符）。
+    # shellcheck disable=SC2086
+    "$SVOOC_INSMOD_BIN" "$_cand" $SVOOC_BOOT_ARGS 2>/dev/null
     _rc=$?
     rm -f "$_TRY_FILE" 2>/dev/null
     if [ "$_rc" -eq 0 ]; then
@@ -26,6 +50,7 @@ svooc_try_one() {
 
 svooc_insmod_auto() {
     mkdir -p "$SVOOC_STATE_DIR" 2>/dev/null
+    svooc_boot_conf_args
     _KFULL="${_KFULL_OVERRIDE:-$(uname -r 2>/dev/null || echo unknown)}"
     _TRY_FILE="$SVOOC_STATE_DIR/ko_trying"
     _BAD_FILE="$SVOOC_STATE_DIR/ko_bad.list"
@@ -153,6 +178,19 @@ load_svooc_conf() {
             TARGET_TEMP)   case "$_v" in ""|*[!0-9]*) ;; *) TARGET_TEMP="$_v" ;; esac ;;
             PID_PROFILE)   case "$_v" in 0|1|2) PID_PROFILE="$_v" ;; esac ;;
             PROTO_MODE)    case "$_v" in 0|1|2|3|4) PROTO_MODE="$_v" ;; esac ;;
+            # 加载时配置：温区白名单，仅允许 [A-Za-z0-9_:,.-]，限长 300 防溢出内核 384 buffer
+            TZ_MAP)
+                case "$_v" in
+                    *[!A-Za-z0-9_:,.-]*) ;;
+                    *) [ ${#_v} -le 300 ] && TZ_MAP="$_v" ;;
+                esac
+                ;;
+            FAS_AP_GUARD_DELTA) case "$_v" in ""|*[!0-9]*) ;; *) FAS_AP_GUARD_DELTA="$_v" ;; esac ;;
+            FAS_AP_GUARD_ABS)   case "$_v" in ""|*[!0-9]*) ;; *) FAS_AP_GUARD_ABS="$_v" ;; esac ;;
+            FAS_AP_GUARD_SLOPE) case "$_v" in ""|*[!0-9]*) ;; *) FAS_AP_GUARD_SLOPE="$_v" ;; esac ;;
+            FAS_COLD_DELTA)     case "$_v" in ""|*[!0-9]*) ;; *) FAS_COLD_DELTA="$_v" ;; esac ;;
+            FAS_SPOOF_TARGET)   case "$_v" in ""|*[!0-9]*) ;; *) FAS_SPOOF_TARGET="$_v" ;; esac ;;
+            FAS_WIN_GAP_S)      case "$_v" in ""|*[!0-9]*) ;; *) FAS_WIN_GAP_S="$_v" ;; esac ;;
         esac
     done < "$SVOOC_CONF"
 }
@@ -232,6 +270,13 @@ cmd_svooc_tune_reload() {
     PID_PROFILE=2
     PROTO_MODE=0
     DEBUG_LOG=1
+    TZ_MAP="$SVOOC_TZ_MAP_DEFAULT"
+    FAS_AP_GUARD_DELTA="$SVOOC_FAS_AP_GUARD_DELTA_DEFAULT"
+    FAS_AP_GUARD_ABS="$SVOOC_FAS_AP_GUARD_ABS_DEFAULT"
+    FAS_AP_GUARD_SLOPE="$SVOOC_FAS_AP_GUARD_SLOPE_DEFAULT"
+    FAS_COLD_DELTA="$SVOOC_FAS_COLD_DELTA_DEFAULT"
+    FAS_SPOOF_TARGET="$SVOOC_FAS_SPOOF_TARGET_DEFAULT"
+    FAS_WIN_GAP_S="$SVOOC_FAS_WIN_GAP_S_DEFAULT"
     if [ -f "$SVOOC_CONF" ]; then
         load_svooc_conf
     else
@@ -254,6 +299,13 @@ TARGET_TEMP=440
 PID_PROFILE=2
 PROTO_MODE=0
 DEBUG_LOG=1
+TZ_MAP="ap_ntc:5:1,sys-therm-0:4:1,quiet-therm:4:1,xo-therm:4:1,board_temp:4:1,pm7550ba_tz:3:1,pm8550b_tz:3:1,pm8550_tz:3:1,pmk8550_tz:3:1,soc_max:2:0,mtktscpu:2:0"
+FAS_AP_GUARD_DELTA=100
+FAS_AP_GUARD_ABS=520
+FAS_AP_GUARD_SLOPE=6
+FAS_COLD_DELTA=20
+FAS_SPOOF_TARGET=350
+FAS_WIN_GAP_S=30
 EOF
     fi
     # 优先从普通充电分协议曲线文件提取 SVOOC / PPS / UFCS 独立曲线
@@ -271,6 +323,8 @@ EOF
     if [ ! -d "$SVOOC_PARAM" ]; then
         svooc_insmod_auto || { echo "ERR: insmod svooc_tune.ko failed (kernel mismatch)"; exit 1; }
     fi
+    # HIDE_PROBE_MODE: 强制 FAS，忽略 conf 里可能残留的探进模式(0)
+    [ "${HIDE_PROBE_MODE:-1}" = "1" ] && CTRL_MODE=1
     # 兼容旧版单 cfg_puc_curve 内核模块：若无 cfg_ufcs_curve 节点则沿用 PPS->UFCS 回退
     if [ ! -w "$SVOOC_PARAM/cfg_ufcs_curve" ] && [ -z "$CFG_PUC_CURVE" ] && [ -n "$CFG_UFCS_CURVE" ]; then
         CFG_PUC_CURVE="$CFG_UFCS_CURVE"
@@ -300,6 +354,7 @@ EOF
     echo "$ENABLE" > "$SVOOC_PARAM/enable" || { echo "ERR: write enable failed"; exit 1; }
     svooc_sync_proto_votables "$ENABLE" "${PROTO_MODE:-0}"
     echo "OK: svooc_tune reloaded (enable=$ENABLE mode=${CTRL_MODE:-1} target=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} cool=${COOL_HYST:-10} stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-700})"
+    echo "NOTE: TZ_MAP/FAS 为加载时配置，修改后需重启设备（重新 insmod）才生效。"
 }
 
 svooc_sync_proto_votables() {
@@ -353,6 +408,8 @@ cmd_svooc_tune_apply() {
     echo "$_SMART" | grep -qE '^[01]$' || { echo "ERR: invalid bypass_smart"; exit 1; }
     echo "$_FULL" | grep -qE '^[01]$' || { echo "ERR: invalid bypass_full"; exit 1; }
     echo "$_MODE" | grep -qE '^[01]$' || { echo "ERR: invalid ctrl_mode"; exit 1; }
+    # HIDE_PROBE_MODE: 强制 FAS，前端即使传 0 也按 1 落盘
+    [ "${HIDE_PROBE_MODE:-1}" = "1" ] && _MODE=1
     echo "$_PROF" | grep -qE '^[012]$' || { echo "ERR: invalid pid_profile"; exit 1; }
     echo "$_PMODE" | grep -qE '^[0-4]$' || { echo "ERR: invalid proto_mode"; exit 1; }
     echo "$_DBG" | grep -qE '^[01]$' || { echo "ERR: invalid debug_log"; exit 1; }
@@ -368,6 +425,15 @@ cmd_svooc_tune_apply() {
     if [ "$_AP" -ne 0 ]; then
         [ "$_AP" -ge 450 ] && [ "$_AP" -le 750 ] || { echo "ERR: ap_max_temp out of range (0 or 450..750)"; exit 1; }
     fi
+    # 加载时配置（TZ_MAP/FAS）不经过前端：先设定默认，再从旧 conf 读取用户手改值保留，避免部署时被冲掉。
+    TZ_MAP="$SVOOC_TZ_MAP_DEFAULT"
+    FAS_AP_GUARD_DELTA="$SVOOC_FAS_AP_GUARD_DELTA_DEFAULT"
+    FAS_AP_GUARD_ABS="$SVOOC_FAS_AP_GUARD_ABS_DEFAULT"
+    FAS_AP_GUARD_SLOPE="$SVOOC_FAS_AP_GUARD_SLOPE_DEFAULT"
+    FAS_COLD_DELTA="$SVOOC_FAS_COLD_DELTA_DEFAULT"
+    FAS_SPOOF_TARGET="$SVOOC_FAS_SPOOF_TARGET_DEFAULT"
+    FAS_WIN_GAP_S="$SVOOC_FAS_WIN_GAP_S_DEFAULT"
+    [ -f "$SVOOC_CONF" ] && load_svooc_conf
     mkdir -p /data/adb/horae_policy 2>/dev/null
     cat > "$SVOOC_CONF.tmp" <<EOF
 ENABLE=$_EN
@@ -388,6 +454,13 @@ TARGET_TEMP=$_TARGET
 PID_PROFILE=$_PROF
 PROTO_MODE=$_PMODE
 DEBUG_LOG=$_DBG
+TZ_MAP="$TZ_MAP"
+FAS_AP_GUARD_DELTA=$FAS_AP_GUARD_DELTA
+FAS_AP_GUARD_ABS=$FAS_AP_GUARD_ABS
+FAS_AP_GUARD_SLOPE=$FAS_AP_GUARD_SLOPE
+FAS_COLD_DELTA=$FAS_COLD_DELTA
+FAS_SPOOF_TARGET=$FAS_SPOOF_TARGET
+FAS_WIN_GAP_S=$FAS_WIN_GAP_S
 EOF
     mv -f "$SVOOC_CONF.tmp" "$SVOOC_CONF"
     if [ -d "$SVOOC_PARAM" ] || [ -f "$SVOOC_KO" ]; then

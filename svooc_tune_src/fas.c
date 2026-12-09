@@ -97,10 +97,14 @@ void thermal_chan_push(struct thermal_chan *ch, int real_temp_d10, u64 now_ns)
 	s64 slope_raw;
 	int i, pos;
 
-	/* 若采样间隔断档超过 30s（如长时间休眠或旁路），重置窗口避免陈旧温度拼接 */
-	if (ch->count > 0 && ch->last_ts_ns != 0 &&
-	    (now_ns < ch->last_ts_ns || (now_ns - ch->last_ts_ns) > TEMP_WIN_MAX_GAP_NS))
-		thermal_chan_reset(ch);
+	/* 若采样间隔断档超过 fas_win_gap_s（默认 30s，如长时间休眠或旁路），重置窗口避免陈旧温度拼接 */
+	{
+		u64 gap_ns = (u64)READ_ONCE(fas_win_gap_s) * 1000000000ULL;
+
+		if (ch->count > 0 && ch->last_ts_ns != 0 &&
+		    (now_ns < ch->last_ts_ns || (now_ns - ch->last_ts_ns) > gap_ns))
+			thermal_chan_reset(ch);
+	}
 
 	ch->hist[ch->idx] = real_temp_d10;
 	ch->ts_ns[ch->idx] = now_ns;
@@ -251,7 +255,9 @@ int fas_step_locked(u64 now_ns, int raw_stemp, int btemp,
 
 	/* 3. 双条件热梯度外热判定（仅关注电芯与 AP 主板；EXT_HEAT_ENV 仅在逼近电芯目标 0.5°C 内触发） */
 	pwr_w = atomic_read(&g_cached_pwr_mw) / 1000;
-	if (ap_fresh && (ap_t - btemp) >= 100 && ap_t >= 520 && ch_ap.slope_d10_per_min >= 6) {
+	if (ap_fresh && (ap_t - btemp) >= READ_ONCE(fas_ap_guard_delta) &&
+	    ap_t >= READ_ONCE(fas_ap_guard_abs) &&
+	    ch_ap.slope_d10_per_min >= READ_ONCE(fas_ap_guard_slope)) {
 		fas_ext_heat = EXT_HEAT_SOC;
 	} else if (pwr_w >= 15 &&
 		   btemp >= tgt_batt - 5 &&
@@ -284,7 +290,7 @@ int fas_step_locked(u64 now_ns, int raw_stemp, int btemp,
 		floor_ma = 1800; warm_dwell_ns = 4000000000ULL;
 	}
 
-	cold_zone = ((tgt_batt - btemp) >= 20);
+	cold_zone = ((tgt_batt - btemp) >= READ_ONCE(fas_cold_delta));
 
 	/* 4. 电芯温度闭环控制（低温区紧贴满额 DTBO 阶梯） */
 	d_batt = calc_chan_delta_ma(btemp, ch_batt.slope_d10_per_min, tgt_batt,

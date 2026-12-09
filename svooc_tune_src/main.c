@@ -116,6 +116,24 @@ int __init svooc_tune_init(void)
 
 	INIT_DELAYED_WORK(&psy_poll_dw, psy_poll_fn);
 
+	/* 温区白名单与 FAS 阈值加载时一次性解析（此后只读，无锁读取安全）。
+	 * 必须在 tz_krp 注册前完成，避免初始化窗口内 tz_ret 拿到空规则表。 */
+	{
+		int n_tz = parse_tz_map_str(cfg_tz_map, g_tz_rules, MAX_TZ_RULES);
+
+		if (n_tz > 0)
+			WRITE_ONCE(g_tz_rule_count, n_tz);
+		else
+			pr_warn("svooc_tune: invalid cfg_tz_map '%s', AP zone spoof disabled\n",
+				cfg_tz_map);
+		fas_ap_guard_delta = clamp(fas_ap_guard_delta, 10, 500);
+		fas_ap_guard_abs = clamp(fas_ap_guard_abs, 300, 900);
+		fas_ap_guard_slope = clamp(fas_ap_guard_slope, 1, 100);
+		fas_cold_delta = clamp(fas_cold_delta, 0, 200);
+		fas_spoof_target_d10 = clamp(fas_spoof_target_d10, 200, 600);
+		fas_win_gap_s = clamp(fas_win_gap_s, 1, 300);
+	}
+
 	if (resolve_strategy_get_data("cgcl_strategy_register",
 				      cgcl_syms, ARRAY_SIZE(cgcl_syms),
 				      &g_cgcl, false) == 0 &&

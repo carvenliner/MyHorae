@@ -2583,7 +2583,7 @@ async function chgRefreshStatus() {
         if (!hasKo && !loaded) {
           svSub.textContent = '当前内核版本未找到匹配的 svooc_tune.ko';
         } else if (Number(s.sv_vp_ok) === 1) {
-          const modeTxt = Number(s.sv_mode) === 0 ? '探进模式(功率优先)' : 'FAS(温度优先)';
+          const modeTxt = 'FAS(温度优先)'; // HIDE_PROBE_MODE
           const cur = (loaded && en && ready && Number(s.usb_online) > 0 && Number(s.sv_out) > 0)
             ? ` · 壳温 ${(chgGetLiveShellTempDeci(s)/10).toFixed(1)}°C → ${(Number(s.sv_out)/10).toFixed(1)}A`
             : '';
@@ -2629,8 +2629,9 @@ async function chgRefreshStatus() {
         if ($('svDebugLogSwitch') && s.sv_debug !== undefined) $('svDebugLogSwitch').checked = Number(s.sv_debug) === 1;
         if ($('svBypassLedSwitch') && s.sv_led !== undefined) $('svBypassLedSwitch').checked = Number(s.sv_led) === 1;
         if ($('svBypassSmartSwitch') && s.sv_smart !== undefined) $('svBypassSmartSwitch').checked = Number(s.sv_smart) === 1;
-        if ($('svCtrlModeSelect') && s.sv_mode !== undefined) {
-          $('svCtrlModeSelect').value = String(Number(s.sv_mode) === 0 ? 0 : 1);
+        // HIDE_PROBE_MODE: 回显恒为 FAS，不再暴露设备可能残留的探进值
+        if ($('svCtrlModeSelect')) {
+          $('svCtrlModeSelect').value = '1';
           svOnModeChange();
         }
         if ($('svTargetTempInput') && s.sv_target_t !== undefined) {
@@ -2663,19 +2664,7 @@ async function chgRefreshStatus() {
           fasTel.textContent = `${chTag} · 自动屏蔽外部软限流（严格保留旁路充电与红线）`;
         }
       }
-      const probeTel = $('svProbeTelemetry');
-      if (probeTel) {
-        const isProbe = Number(s.sv_mode) === 0;
-        if (loaded && en && isProbe && Number(s.usb_online) > 0) {
-          const idxNum = Number(s.sv_idx);
-          const stepTxt = idxNum >= 0 ? `第 ${idxNum + 1} 档` : '待机';
-          const sl = (Number(s.sv_slope_now || 0) / 10).toFixed(1);
-          const outA = Number(s.sv_out) > 0 ? `${(Number(s.sv_out) / 10).toFixed(1)}A` : '--';
-          probeTel.textContent = `探进运行中 · ${stepTxt} · 温升 ${Number(sl) > 0 ? '+' : ''}${sl}°C/分 · 目标 ${outA}`;
-        } else {
-          probeTel.textContent = '探进待机 · 低温段优先拉满硬件/电压上限，升温逐档回落，降温企稳后自动试探升档';
-        }
-      }
+      // HIDE_PROBE_MODE: 探进遥测面板已移除，不再更新
     }
     const protoSwitched = chgAutoMatchLiveProto(s);
     if (!protoSwitched && chgEditorMode === 'visual' && tempChanged && chgDraggingIdx === -1) chgRenderChart();
@@ -3644,7 +3633,8 @@ function svSyncCutoffSlider(sliderId, inputId, val, fromSlider) {
 }
 
 function svSetCtrlMode(mode, userAction) {
-  const m = Number(mode) === 0 ? 0 : 1;
+  // HIDE_PROBE_MODE: 探进模式(0)已隐藏，任何入口一律锁定 FAS(1)
+  const m = 1;
   const sel = $('svCtrlModeSelect');
   if (sel) sel.value = String(m);
   const btnFas = $('svBtnModeFas');
@@ -3728,16 +3718,16 @@ async function svoocTuneApplyCore(forceEnable, silent) {
   const slope = svReadDeci('svSlopeInput');
   const safeT = svReadDeci('svSafeTempInput');
   const battT = svReadDeci('svBattTempInput');
-  const coolHyst = $('svCoolHystInput') ? svReadDeci('svCoolHystInput') : 15;
+  const coolHyst = $('svCoolHystInput') ? svReadDeci('svCoolHystInput') : 10;
   const stopSoc = parseInt($('svStopSocInput')?.value, 10);
   const apMax = svReadDeci('svApMaxInput');
   const bypassLed = $('svBypassLedSwitch')?.checked ? 1 : 0;
   const bypassSmart = $('svBypassSmartSwitch') ? ($('svBypassSmartSwitch').checked ? 1 : 0) : 1;
   const bypassFull = $('svBypassFullSwitch') ? ($('svBypassFullSwitch').checked ? 1 : 0) : 1;
   const debugLog = $('svDebugLogSwitch') ? ($('svDebugLogSwitch').checked ? 1 : 0) : 1;
-  const ctrlMode = $('svCtrlModeSelect') ? (parseInt($('svCtrlModeSelect').value, 10) === 0 ? 0 : 1) : 1;
-  const targetT = $('svTargetTempInput') ? svReadDeci('svTargetTempInput') : 425;
-  const pidProf = $('svPidProfileSelect') ? parseInt($('svPidProfileSelect').value, 10) : 1;
+  const ctrlMode = 1; // HIDE_PROBE_MODE: 部署恒为 FAS
+  const targetT = $('svTargetTempInput') ? svReadDeci('svTargetTempInput') : 440;
+  const pidProf = $('svPidProfileSelect') ? parseInt($('svPidProfileSelect').value, 10) : 2;
   const protoMode = $('svProtoModeSelect') ? parseInt($('svProtoModeSelect').value, 10) : 0;
 
   if (!/^[0-9:,]+$/.test(steps)) {

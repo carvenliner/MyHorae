@@ -46,6 +46,9 @@
 #define CPA_PROTO_PPS  2
 #define CPA_PROTO_VOOC 3
 #define CPA_PROTO_UFCS 4
+#define MAX_TZ_RULES 16
+#define TZ_NAME_MAX  24
+#define TZ_MAP_LEN   384
 
 /* ---- types ---- */
 struct cgcl_bounds {
@@ -161,6 +164,14 @@ struct tz_ctx {
 	int *temp;
 };
 
+/* 温区白名单规则：name 为 thermal_zone type，prio 为锁定优先级，
+ * spoof=1 表示该温区可被 AP 封顶伪造，spoof=0 仅采样不伪造。 */
+struct tz_rule {
+	char name[TZ_NAME_MAX];
+	int prio;
+	bool spoof;
+};
+
 /* ---- extern globals ---- */
 extern struct strat_desc g_cgcl;
 extern struct strat_desc g_puc;
@@ -257,6 +268,15 @@ extern atomic64_t g_shell_ts_ns;
 extern atomic_t g_cached_ap_temp;
 extern atomic64_t g_ap_ts_ns;
 extern atomic_t g_ap_tz_prio;
+extern char cfg_tz_map[TZ_MAP_LEN];
+extern struct tz_rule g_tz_rules[MAX_TZ_RULES];
+extern int g_tz_rule_count;
+extern int fas_ap_guard_delta;
+extern int fas_ap_guard_abs;
+extern int fas_ap_guard_slope;
+extern int fas_cold_delta;
+extern int fas_spoof_target_d10;
+extern int fas_win_gap_s;
 extern atomic_t g_fault_mask;
 extern atomic64_t g_btemp_ts_ns;
 extern atomic_t g_cached_ibat_ma;
@@ -352,6 +372,7 @@ int enable_set(const char *val, const struct kernel_param *kp);
 int enable_get(char *buf, const struct kernel_param *kp);
 int parse_steps_str(const char *s, struct tune_step *out, int max_n);
 int parse_curve_str(const char *s, struct curve_tbl *out);
+int parse_tz_map_str(const char *s, struct tz_rule *out, int max_n);
 int __maybe_unused eval_curve_locked(const struct curve_tbl *ct, int temp, int *idx_io);
 int reload_set(const char *val, const struct kernel_param *kp);
 int vp_ok_get(char *buf, const struct kernel_param *kp);

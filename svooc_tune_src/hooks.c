@@ -581,24 +581,21 @@ int tz_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 #endif
 		if (!tz_type)
 			return 0;
-		/* 跨平台 AP/主板温区白名单：仅板温/PMIC 温区允许封顶伪造，CPU/SoC 结温温区仅只读采样绝不伪造 */
-		if (strcmp(tz_type, "ap_ntc") == 0) {
-			prio = 5; allow_spoof = true;
-		} else if (strcmp(tz_type, "sys-therm-0") == 0 ||
-			   strcmp(tz_type, "quiet-therm") == 0 ||
-			   strcmp(tz_type, "xo-therm") == 0 ||
-			   strcmp(tz_type, "board_temp") == 0) {
-			prio = 4; allow_spoof = true;
-		} else if (strcmp(tz_type, "pm7550ba_tz") == 0 ||
-			   strcmp(tz_type, "pm8550b_tz") == 0 ||
-			   strcmp(tz_type, "pm8550_tz") == 0 ||
-			   strcmp(tz_type, "pmk8550_tz") == 0) {
-			prio = 3; allow_spoof = true;
-		} else if (strcmp(tz_type, "soc_max") == 0 ||
-			   strcmp(tz_type, "mtktscpu") == 0) {
-			prio = 2; allow_spoof = false;
-		} else {
-			return 0;
+		/* 温区白名单来自加载时配置 cfg_tz_map（名:优先级:是否允许封顶伪造）。
+		 * 规则表在 init 阶段解析一次，此后只读；未命中的温区一律忽略。
+		 * 默认表与内置原值一致：板温/PMIC 允许伪造，CPU/SoC 结温只读采样。 */
+		{
+			int tr, tr_cnt = READ_ONCE(g_tz_rule_count);
+
+			for (tr = 0; tr < tr_cnt && tr < MAX_TZ_RULES; tr++) {
+				if (strcmp(tz_type, g_tz_rules[tr].name) == 0) {
+					prio = g_tz_rules[tr].prio;
+					allow_spoof = g_tz_rules[tr].spoof;
+					break;
+				}
+			}
+			if (tr >= tr_cnt)
+				return 0;
 		}
 
 		/* 始终先记录未篡改的真实 AP 温度；按优先级锁定单一温区防止多传感器并存时乒乓串扰 */
@@ -635,8 +632,15 @@ int tz_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 		ceil = 450;
 	if (ceil > 750)
 		ceil = 750;
-	if (t < ceil * 100)
-		WRITE_ONCE(*ctx->temp, 35000);
+	if (t < ceil * 100) {
+		int spoof_mc = READ_ONCE(fas_spoof_target_d10) * 100;
+
+		if (spoof_mc < 20000)
+			spoof_mc = 20000;
+		if (spoof_mc > 60000)
+			spoof_mc = 60000;
+		WRITE_ONCE(*ctx->temp, spoof_mc);
+	}
 	return 0;
 }
 

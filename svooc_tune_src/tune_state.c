@@ -216,6 +216,23 @@ atomic64_t g_ap_ts_ns = ATOMIC64_INIT(0);
 
 atomic_t g_ap_tz_prio = ATOMIC_INIT(0);
 
+/* 温区白名单：默认与内置硬编码一一对应
+ * prio 5=ap_ntc, 4=板温, 3=PMIC, 2=只读结温；spoof=1 允许封顶伪造 */
+char cfg_tz_map[TZ_MAP_LEN] =
+	"ap_ntc:5:1,sys-therm-0:4:1,quiet-therm:4:1,xo-therm:4:1,board_temp:4:1,"
+	"pm7550ba_tz:3:1,pm8550b_tz:3:1,pm8550_tz:3:1,pmk8550_tz:3:1,"
+	"soc_max:2:0,mtktscpu:2:0";
+struct tz_rule g_tz_rules[MAX_TZ_RULES];
+int g_tz_rule_count;
+
+/* FAS 闭环可调阈值（加载时一次性读取，默认值与内置原值一致） */
+int fas_ap_guard_delta = 100;   /* AP 比电芯高多少触发 SOC 外热 (0.1°C) */
+int fas_ap_guard_abs = 520;     /* AP 绝对温度触发阈值 (0.1°C) */
+int fas_ap_guard_slope = 6;     /* AP 斜率触发阈值 (0.1°C/min) */
+int fas_cold_delta = 20;        /* 冷区判定：目标温-电芯温 (0.1°C) */
+int fas_spoof_target_d10 = 350; /* 温区封顶伪造目标 (0.1°C, ×100→m°C) */
+int fas_win_gap_s = 30;         /* 温度窗口断档重置 (秒) */
+
 atomic_t g_fault_mask = ATOMIC_INIT(0);
 
 atomic64_t g_btemp_ts_ns = ATOMIC64_INIT(0);

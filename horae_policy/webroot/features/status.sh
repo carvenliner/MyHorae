@@ -341,6 +341,8 @@ EOF
     SV_FULL=$(num_or "$SV_FULL" 1)
     SV_DEBUG=$(num_or "$SV_DEBUG" 1)
     SV_MODE=$(num_or "$SV_MODE" 1)
+    # HIDE_PROBE_MODE: 上报恒为 FAS，避免 sysfs 残留的探进值(0)流向前端
+    [ "${HIDE_PROBE_MODE:-1}" = "1" ] && SV_MODE=1
     SV_TARGET=$(num_or "$SV_TARGET" 425)
     SV_PROF=$(num_or "$SV_PROF" 1)
     SV_PROTO=$(num_or "$SV_PROTO" 0)
