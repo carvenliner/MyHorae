@@ -202,9 +202,9 @@ fi
 SIM_KO_MOD="$TMP_DIR/sim_mod"
 SIM_KO_STATE="$TMP_DIR/sim_state"
 SIM_TRIED="$TMP_DIR/tried.log"
-mkdir -p "$SIM_KO_MOD/tools/ko/6.12" "$SIM_KO_MOD/tools/ko/6.12-kmi1" "$SIM_KO_STATE"
+mkdir -p "$SIM_KO_MOD/tools/ko/6.12" "$SIM_KO_MOD/tools/ko/6.12-mtk" "$SIM_KO_STATE"
 echo "bad" > "$SIM_KO_MOD/tools/ko/6.12/svooc_tune.ko"
-echo "good" > "$SIM_KO_MOD/tools/ko/6.12-kmi1/svooc_tune.ko"
+echo "good" > "$SIM_KO_MOD/tools/ko/6.12-mtk/svooc_tune.ko"
 # 模拟上次开机尝试 6.12/svooc_tune.ko 时崩溃重启残留 ko_trying
 printf '6.12.0-test|%s\n' "$SIM_KO_MOD/tools/ko/6.12/svooc_tune.ko" > "$SIM_KO_STATE/ko_trying"
 
@@ -213,7 +213,7 @@ T8_RC=0
     mock_insmod() {
         echo "$1" >> "$SIM_TRIED"
         case "$1" in
-            */6.12-kmi1/svooc_tune.ko) return 0 ;;
+            */6.12-mtk/svooc_tune.ko) return 0 ;;
             *) return 1 ;;
         esac
     }
@@ -233,7 +233,7 @@ if [ "$T8_RC" -eq 0 ] && \
    [ ! -f "$SIM_KO_STATE/ko_trying" ] && \
    grep -qxF "6.12.0-test|$SIM_KO_MOD/tools/ko/6.12/svooc_tune.ko" "$SIM_KO_STATE/ko_bad.list" && \
    ! grep -q "/6.12/svooc_tune.ko" "$SIM_TRIED" && \
-   grep -qxF "6.12.0-test|$SIM_KO_MOD/tools/ko/6.12-kmi1/svooc_tune.ko" "$SIM_KO_STATE/ko_good"; then
+   grep -qxF "6.12.0-test|$SIM_KO_MOD/tools/ko/6.12-mtk/svooc_tune.ko" "$SIM_KO_STATE/ko_good"; then
     pass "T8 svooc_insmod_auto blacklists crashed .ko via ko_trying and caches working .ko"
 else
     fail "T8 svooc_insmod_auto circuit breaker test failed (rc=$T8_RC)"

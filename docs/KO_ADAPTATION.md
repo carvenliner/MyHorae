@@ -40,7 +40,8 @@ CI（`.github/workflows/build.yml`）目前覆盖 **12 套** ARM64 GKI 目标（
 | `6.6` / `6.6-16k` | Android 15 GKI 6.6 | OnePlusOSS (`mt6991`) | 4K / 16K | 16K 开启 `ARM64_16K_PAGES` |
 | `6.12` / `6.12-16k` | Android 16 GKI 6.12 | OnePlusOSS (`sm8850` OnePlus 15) | 4K / 16K | 开启 `CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y` |
 | `6.12-mtk` / `6.12-16k-mtk` | Android 16 GKI 6.12 | OnePlusOSS (`mt6993` Ace 6 Ultra) | 4K / 16K | 开启 `CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y` |
-| `6.12-kmi1` / `6.12-kmi3` / `6.12-16k-kmi1` / `6.12-16k-kmi3` | Android 16 GKI 6.12 (兜底 KMI) | AOSP (`2025-09` / `2026-09`) | 4K / 16K | OnePlusOSS 未覆盖 KMI 时自动回退 |
+
+> 当前仅适配 OnePlus 机型：全部 8 套 `.ko` 均由 OnePlusOSS 官方内核源码编译，不再包含 AOSP GKI 兜底变体（`6.12-kmi*` / `6.12-16k-kmi*`）。
 
 ### 关键构建原理
 1. **KMI 符号 CRC (`vmlinux.symvers`)**：CI 自动从 `ci.android.com` 拉取对应分支最新 `vmlinux.symvers` 放入 `$KOUT/Module.symvers`，确保 `insmod` 时 `module_layout` 与各导出符号 CRC 与官方 GKI 内核匹配。
@@ -54,7 +55,7 @@ CI（`.github/workflows/build.yml`）目前覆盖 **12 套** ARM64 GKI 目标（
 加载逻辑位于 `horae_policy/webroot/features/svooc.sh` 的 `svooc_insmod_auto()` 与 `chg_ctl.sh` 头部：
 1. 读取 `_KVER=$(uname -r | sed -n 's/^\([0-9]*\.[0-9]*\).*/\1/p')`（如 `6.6`、`6.12`）和 `_PSZ=$(getconf PAGESIZE)`（`4096` 或 `16384`）。
 2. 组合首选标签 `_KTAG`（16K 页为 `${_KVER}-16k`，4K 页为 `${_KVER}`），优先尝试 `tools/ko/$_KTAG/svooc_tune.ko`。
-3. 若首选 `insmod` 因 KMI 代际差异失败，则按页大小自动遍历同大版本的所有 KMI 变体目录（如 `6.12-kmi1`、`6.12-kmi3` 或 `6.12-16k-kmi*`），逐个尝试直到加载成功。
+3. 天玑平台（`ro.board.platform` / `ro.hardware` 为 `mt*`）优先尝试 `${_KTAG}-mtk` 变体；若首选 `insmod` 失败，则按页大小自动遍历同大版本的其余变体目录（当前为 `-mtk`），逐个尝试直到加载成功。
 
 ---
 

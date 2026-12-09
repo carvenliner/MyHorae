@@ -118,7 +118,7 @@ svooc_insmod_auto() {
     # 3. 尝试首选默认 .ko
     svooc_try_one "$SVOOC_KO" && return 0
 
-    # 4. 按相同内核大版本与页大小遍历其余 KMI 变体（自动跳过已拉黑项）
+    # 4. 按相同内核大版本与页大小遍历其余变体（当前仅 -mtk；自动跳过已拉黑项）
     if [ -n "$_KVER" ] && [ -d "$MODDIR/tools/ko" ]; then
         if [ "$_PSZ" = "16384" ]; then
             for _cand in "$MODDIR/tools/ko/${_KVER}-16k"-*/svooc_tune.ko; do
