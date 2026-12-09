@@ -1,6 +1,20 @@
 #include "svooc_tune.h"
 #include <linux/fs.h>
 
+/* kernel_write is namespace-exported with two different names depending on
+ * which symbol table is consulted:
+ *   - build time (GKI vmlinux.symvers, android15-6.6):
+ *       VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver
+ *   - runtime (OnePlusOSS official kernel, sm8550-5.15 / mt6991-6.6):
+ *       ANDROID_GKI_VFS_EXPORT_ONLY
+ * 6.1 / 6.12 OnePlus kernels export kernel_write globally (no namespace).
+ * modpost only requires that a used symbol's namespace appears in the
+ * module's import list; extra imports and the empty namespace are ignored.
+ * Importing both keeps every matrix target buildable and loadable.
+ */
+MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+MODULE_IMPORT_NS(ANDROID_GKI_VFS_EXPORT_ONLY);
+
 /* ---- FAS in-memory ring log ----
  * Written in atomic context (kprobe handler) via spinlock; dumped to a plain
  * file on reload=2 from process context. No sysfs/proc node, no daemon, no polling.
