@@ -45,6 +45,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # 适配范围：只面向 OPPO / OnePlus / realme 零售内核（AGENTS.md 0.10）。
+        # kmi1/kmi3 的源码取 AOSP common，仅因拿不到对应 KMI 冻结日的 OnePlusOSS
+        # 源码而充作编译基线；不代表、也不承诺支持公版 GKI / Pixel。
         include:
           - ver: '5.15'
             repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_sm8550.git'

@@ -33,26 +33,31 @@
 
 CI（`.github/workflows/build.yml`）目前覆盖 **10 套** ARM64 GKI 目标，产物全部打包至 `horae_policy/tools/ko/<tag>/svooc_tune.ko`：
 
+> **适配范围：只面向 OPPO / OnePlus / realme 零售内核。** 模块依赖 `oplus_chg_v2` / `oplus_voocphy` / `oplus_chglib` 等 OEM 私有驱动符号，在 AOSP 公版 GKI、Pixel 或其它厂商设备上即便 `.ko` 能 `insmod` 也不会有任何实际作用。
+>
+> `6.12-kmi1` / `6.12-kmi3` 两档的源码取自 AOSP `kernel/common`（对应 KMI 冻结日 `2025-09` / `2026-09`），**仅因为拿不到这些冻结日的 OnePlusOSS 源码，用它充当编译基线**；产物依旧是喂给 OPPO 系零售内核的，**不构成对公版 GKI / Pixel 的支持承诺**。realme 与 OPPO / OnePlus 共用同一批 SoC 平台（sm8550 / sm8650 / mt6991 / sm8850），KMI 相同，不单独出包。
+
 | Tag 目录 | 内核版本 | 源码来源 | 页大小 | 关键构建选项与说明 |
 |---|---|---|---|---|
 | `5.15` | Android 13 GKI 5.15 | OnePlusOSS (`sm8550`) | 4K | 不加 `CONFIG_DEBUG_INFO_BTF_MODULES` |
 | `6.1` | Android 14 GKI 6.1 | OnePlusOSS (`sm8650`) | 4K | `-DCONFIG_DEBUG_INFO_BTF_MODULES=1` |
 | `6.6` / `6.6-16k` | Android 15 GKI 6.6 | OnePlusOSS (`mt6991` Ace 5 Ultra) | 4K / 16K | 16K 开启 `ARM64_16K_PAGES`；同 KMI 下 MTK/高通零售机通用 |
 | `6.12` / `6.12-16k` | Android 16 GKI 6.12 | OnePlusOSS (`sm8850` OnePlus 15) | 4K / 16K | 开启 `CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y` |
-| `6.12-kmi1` / `6.12-16k-kmi1` | Android 16 GKI 6.12（KMI `2025-09`） | AOSP `kernel/common` | 4K / 16K | A16 早期冻结日兜底 |
-| `6.12-kmi3` / `6.12-16k-kmi3` | Android 16 GKI 6.12（KMI `2026-09`） | AOSP `kernel/common` | 4K / 16K | A16 较新冻结日兜底 |
+| `6.12-kmi1` / `6.12-16k-kmi1` | Android 16 GKI 6.12（KMI `2025-09`） | AOSP `kernel/common`（仅作基线） | 4K / 16K | OPPO 系早期冻结日兜底，不承诺公版 |
+| `6.12-kmi3` / `6.12-16k-kmi3` | Android 16 GKI 6.12（KMI `2026-09`） | AOSP `kernel/common`（仅作基线） | 4K / 16K | OPPO 系较新冻结日兜底，不承诺公版 |
 
 > **档位划分依据是「KMI 代际 × 页大小」，不是 SoC 厂商。** 同一 KMI 下 MTK 与高通的 `__versions` CRC 表完全一致（`6.12-mtk` 曾实测与 `6.12` 逐字节相同），故 `-mtk` / `-qcom` 变体已按 ABI 去重删除。跨平台差异（热区名、`batt_spec_curr`、voocphy/cgcl/puc2 拓扑）全部在运行时探测，不进编译期分支。
 
-**构建期两道门禁**（任一失败即终止打包）：
+**构建期三道门禁**（任一失败即终止打包）：
 1. `.modinfo` 中出现 VFS 内部命名空间（`import_ns=*VFS*`）→ 直接失败，防止内核态文件读写再次混入；
-2. `nm -u` 的每个未定义符号必须命中该 KMI 的 `Module.symvers`，未命中即失败；
-3. 打包前 `tests/ko_abi_dedupe.py` 解析各档 `__versions`，CRC 表重复则失败，强制合并冗余档。
+2. `__versions` 段非空、无 CRC=0 符号、`module_layout` 与该档 `kmi/<ver>/Module.symvers` 完全相等 → 否则失败（缺符号表时 modpost 会把 CRC 全写 0，产物静默变废件）；
+3. `nm -u` 的每个未定义符号必须命中该档 `kmi/<ver>/Module.symvers`，未命中即失败；
+4. 打包前 `tests/ko_abi_dedupe.py` 解析各档 `__versions`，CRC 表重复则失败，强制合并冗余档。
 
 ### 关键构建原理
-1. **KMI 符号 CRC (`vmlinux.symvers`)**：CI 自动从 `ci.android.com` 拉取对应分支最新 `vmlinux.symvers` 放入 `$KOUT/Module.symvers`，确保 `insmod` 时 `module_layout` 与各导出符号 CRC 与官方 GKI 内核匹配。
+1. **KMI 符号 CRC（唯一真源是仓库内 `kmi/<ver>/Module.symvers`）**：不再从 `ci.android.com` 在线拉取 `vmlinux.symvers`（该接口已失效，且拉取失败时 modpost 会把全部 CRC 写成 0）。十档快照由真机验证过的发布 `.ko` 的 `__versions` 段反推生成，CI 直接拷入 `$KOUT/Module.symvers`；缺档直接失败。生成/校验：`python3 scripts/kmi_symvers.py gen|verify`。
 2. **OnePlusOSS 断链 Kconfig 清理**：部分厂商开源内核仓库引用了闭源 out-of-tree `Kconfig`，CI 通过 Python 预处理注释缺失的 `source` 行后再执行 `gki_defconfig` + `modules_prepare`。
-3. **编译警告策略**：C 编译阶段在 6.6/6.12 Clang 下遵循零警告约束（`-Wunused-function` / `-Wtautological-bitwise-compare` 等在 `-Werror` 下直接失败）；`modpost` 阶段发布模式使用 `KBUILD_MODPOST_WARN=0`，任何非 KMI 符号在编译期即中断；`build_only` 调试模式才放宽为 `1`。
+3. **编译警告策略**：C 编译阶段在 6.6/6.12 Clang 下遵循零警告约束（`-Wunused-function` / `-Wtautological-bitwise-compare` 等在 `-Werror` 下直接失败）；`modpost` 阶段**完全不传 `KBUILD_MODPOST_WARN`**（传 `0` 也是非空值，会被 `Makefile.modpost` 解释成 `-w` 宽松模式），未定义符号在任何模式下都在编译期中断。
 
 ---
 
@@ -61,7 +66,7 @@ CI（`.github/workflows/build.yml`）目前覆盖 **10 套** ARM64 GKI 目标，
 加载逻辑位于 `horae_policy/webroot/features/svooc.sh` 的 `svooc_insmod_auto()` 与 `chg_ctl.sh` 头部：
 1. 读取 `_KVER=$(uname -r | sed -n 's/^\([0-9]*\.[0-9]*\).*/\1/p')`（如 `6.6`、`6.12`）和 `_PSZ=$(getconf PAGESIZE)`（`4096` 或 `16384`）。
 2. 组合首选标签 `_KTAG`（16K 页为 `${_KVER}-16k`，4K 页为 `${_KVER}`），优先尝试 `tools/ko/$_KTAG/svooc_tune.ko`。
-3. 天玑平台（`ro.board.platform` / `ro.hardware` 为 `mt*`）优先尝试 `${_KTAG}-mtk` 变体；高通 6.6 设备首选 `${_KVER}` 即 `6.6`（MTK ko，KMI 兼容可跨用），失败后按页大小自动遍历同大版本的其余变体目录（当前为 `-mtk`、`-qcom`），逐个尝试直到加载成功。`-qcom` 作为高通 6.6 的独立兜底，确保 `6.6` 跨用失败时仍可加载平台专属 ko。
+3. 不在 `-mtk` / `-qcom` 上分支：档位只按「KMI 代际 × 页大小」划分，同一 KMI 下 MTK 与高通 CRC 表一致，跨平台差异（热区名、`batt_spec_curr`、voocphy/cgcl/puc2 拓扑）全部运行时探测。首选 ko 加载失败后，按页大小遍历 `<ver>-*` 其余变体（如 `6.12-kmi1`、`6.12-kmi3`），逐个尝试并自动跳过 `ko_trying` 已拉黑的项，直到成功或全部失败。
 
 ---
 

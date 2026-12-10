@@ -16,7 +16,7 @@
 
 ### 2. SVOOC / PPS / UFCS 内核极速曲线直控 (`svooc_tune.ko`)
 - **`voocphy` 分协议曲线直控**：通过动态指令扫描挂钩 `oplus_voocphy_set_fastchg_current`（零硬编码偏移，跨内核通用），直接按极速充电曲线（旧机型自动回退普通表）与每档自带滞回精准查表控流；无 `voocphy` 的协议自动衔接 `cgcl_strategy_get_data` / `puc2_strategy_get_data`。
-- **10 套跨内核 GKI 全覆盖**：预编译打包 `5.15`、`6.1`、`6.6`、`6.6-16k`、`6.12`（OnePlusOSS `sm8850` + AOSP Android 16 GKI KMI1/KMI3 兜底）× 4K/16K，按 `uname -r` 与页大小自动匹配加载；按 ABI（符号 CRC 表）去重，同一 KMI 代际不重复出包，并具备 `ko_trying` 崩溃拉黑熔断器与带 sha256 的 `ko_good` 缓存。
+- **OPPO 系 10 档内核全覆盖（不含公版 GKI）**：面向 OPPO / OnePlus / realme 零售内核，预编译 `5.15`、`6.1`、`6.6`、`6.6-16k`、`6.12`（OnePlusOSS `sm8850`）+ Android 16 KMI1/KMI3 兜底档，每档区分 4K/16K 页，按 `uname -r` 与页大小自动匹配加载；按 ABI（符号 CRC 表）去重，同一 KMI 代际不重复出包，并具备 `ko_trying` 崩溃拉黑熔断器与带 sha256 的 `ko_good` 缓存。依赖 `oplus_chg_v2` / `oplus_voocphy` 私有驱动，AOSP 公版 GKI、Pixel 与其它厂商设备不在支持范围（`KMI1/KMI3` 用 AOSP 源码仅作编译基线）。
 - **条件放宽满电限流 & Fail-Closed 硬件上限**：仅在低电压非恒压段（`vbat < 4.32V` 且采样新鲜）解除低电量误锁 `full_limit`；必须成功扫描并校验 `temp_curr`、`batt_spec_curr` 与 `cur_max` 才允许接管，始终严守 `min(temp_curr, batt_spec_curr, cur_max)` 硬件规格红线。
 - **投票器软限流绕过 & 四重安全红线**：按需绕过亮屏限流（`LED_ON_VOTER`）、智能/夜间慢充（`BCC_VOTER` / `SLOW_CHG_VOTER`），触及拟合壳温上限（`max_safe_temp`）、电芯上限（`batt_max_temp`）、主板温度上限（`ap_max_temp`）或高电量截止（`stop_soc`）立即退出接管并交回原厂保护；绝不触碰电池截止电压 (`FV_MAX`) 与老化策略。
 

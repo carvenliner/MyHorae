@@ -96,7 +96,6 @@ python3 scripts/kmi_symvers.py verify dist_ko/6.6/svooc_tune.ko kmi/6.6/Module.s
 - 禁止在内核态做文件落盘（`filp_open` / `kernel_write`）。VFS 相关符号在零售 GKI 上要么未导出、要么属于 `VFS` 内部命名空间，真机必报 `Protected symbol` / `Unknown symbol`。诊断日志走 `module_param_cb`（如 `fas_log`）由用户态读取。
 
 ### 0.7 凭据与隐私
-
 - **禁止把 Personal Access Token / 密码 / 私钥写入仓库、提交信息、CI 日志或文档**。
 - 发现用户曾在对话中明文粘贴 token，必须提示其尽快到平台撤销，不得代为保存到任何文件。
 
@@ -124,6 +123,13 @@ sh /data/adb/modules/horae_policy/webroot/chg_ctl.sh diag
 | 引用 `filp_open` / `kernel_write` 写日志 | 零售内核未导出，必失败；改用 module param 导出环形缓冲 |
 | 用 `source` / `eval` 读用户配置 | 配置可写，等于任意代码执行 |
 | 4K 档与 16K 档共用一份 ko | 页大小决定结构体布局，必崩 |
+
+### 0.10 适配范围只限 OPPO 系（OPPO / OnePlus / realme）
+
+- 本模块依赖 `oplus_chg_v2` / `oplus_voocphy` / `oplus_chglib` 等 OEM 私有符号，**只对 OPPO / OnePlus / realme 零售内核负责**。在 AOSP 公版 GKI、Pixel 或其它厂商设备上，`.ko` 即便能 `insmod` 也不产生任何业务效果。
+- **对外表述不得写成"GKI 全平台支持"**，只能写"覆盖 OPPO 系 10 档 KMI × 页大小组合"。
+- `6.12-kmi1` / `6.12-kmi3` 两档源码取 AOSP `kernel/common`，仅因拿不到对应 KMI 冻结日的 OnePlusOSS 源码，用它充作编译基线；**不得因此推断或承诺支持公版 GKI**。新增档位时优先在 OnePlusOSS 组织下找对应分支。
+- realme 与 OPPO / OnePlus 共用 sm8550 / sm8650 / mt6991 / sm8850 平台，KMI 相同，**不为 realme 单独增加档位**。
 
 ---
 
