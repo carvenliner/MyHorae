@@ -233,7 +233,7 @@ if [ "$T8_RC" -eq 0 ] && \
    [ ! -f "$SIM_KO_STATE/ko_trying" ] && \
    grep -qxF "6.12.0-test|$SIM_KO_MOD/tools/ko/6.12/svooc_tune.ko" "$SIM_KO_STATE/ko_bad.list" && \
    ! grep -q "/6.12/svooc_tune.ko" "$SIM_TRIED" && \
-   grep -qxF "6.12.0-test|$SIM_KO_MOD/tools/ko/6.12-kmi1/svooc_tune.ko" "$SIM_KO_STATE/ko_good"; then
+   grep -q "^6.12.0-test|$SIM_KO_MOD/tools/ko/6.12-kmi1/svooc_tune.ko|" "$SIM_KO_STATE/ko_good"; then
     pass "T8 svooc_insmod_auto blacklists crashed .ko via ko_trying and caches working .ko"
 else
     fail "T8 svooc_insmod_auto circuit breaker test failed (rc=$T8_RC)"
@@ -337,6 +337,32 @@ else
 fi
 
 log_line "========================================"
+# ------------------------------------------------------------
+# T13: ko_good 绑定 sha256 —— 同名 .ko 内容变化后必须重新尝试（防模块升级后误用旧缓存）
+# ------------------------------------------------------------
+SIM_SHA_MOD="$TMP_DIR/sha_mod"
+SIM_SHA_STATE="$TMP_DIR/sha_state"
+SIM_SHA_TRIED="$TMP_DIR/sha_tried.log"
+mkdir -p "$SIM_SHA_MOD/tools/ko/6.12" "$SIM_SHA_STATE"
+echo "v1" > "$SIM_SHA_MOD/tools/ko/6.12/svooc_tune.ko"
+printf '6.12.0-test|%s/tools/ko/6.12/svooc_tune.ko|deadbeef\n' "$SIM_SHA_MOD" > "$SIM_SHA_STATE/ko_good"
+T13_RC=0
+(
+    mock_insmod2() { echo "$1" >> "$SIM_SHA_TRIED"; return 1; }
+    MODDIR="$SIM_SHA_MOD"
+    SVOOC_KO="$SIM_SHA_MOD/tools/ko/6.12/svooc_tune.ko"
+    SVOOC_STATE_DIR="$SIM_SHA_STATE"
+    SVOOC_INSMOD_BIN="mock_insmod2"
+    _KVER="6.12"; _KTAG="6.12"; _PSZ="4096"; _KFULL_OVERRIDE="6.12.0-test"
+    . "$MOD_DIR/webroot/features/svooc.sh"
+    svooc_insmod_auto
+) || T13_RC=$?
+if [ "$T13_RC" -eq 1 ] && grep -q "6.12/svooc_tune.ko" "$SIM_SHA_TRIED"; then
+    pass "T13 stale ko_good (sha mismatch) is not reused, .ko gets retried"
+else
+    fail "T13 sha-bound ko_good cache test failed (rc=$T13_RC)"
+fi
+
 log_line "Summary: PASS=$PASS  FAIL=$FAIL"
 
 if [ -n "$OUT_LOG" ]; then

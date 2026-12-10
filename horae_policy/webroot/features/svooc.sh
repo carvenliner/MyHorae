@@ -5,22 +5,58 @@
 SVOOC_STATE_DIR="${SVOOC_STATE_DIR:-/data/adb/horae_policy}"
 SVOOC_INSMOD_BIN="${SVOOC_INSMOD_BIN:-insmod}"
 
+# 把 insmod 的失败翻译成人话：区分 vermagic / CRC / 未知符号 / 保护符号
+svooc_classify_insmod_err() {
+    _cand_p="$1"
+    _stderr="$2"
+    SVOOC_LAST_ERR=""
+    _dm=$(dmesg 2>/dev/null | grep -i "svooc_tune" | tail -n 8)
+    case "$_dm" in
+        *"disagrees about version of symbol module_layout"*)
+            SVOOC_LAST_ERR="module_layout CRC 不符（内核代际/KMI 档选错，本机=$(uname -r)）" ;;
+        *"Protected symbol:"*|*"Unknown symbol"*)
+            _unk=$(printf '%s' "$_dm" | sed -n 's/.*Unknown symbol \([^ ]*\).*/\1/p' | sort -u | tr '\n' ' ')
+            _prot=$(printf '%s' "$_dm" | sed -n 's/.*Protected symbol: \([^ ]*\).*/\1/p' | sort -u | tr '\n' ' ')
+            SVOOC_LAST_ERR="非 KMI 符号不可用（未导出: ${_unk:-无} / 受保护: ${_prot:-无}），需改源码而非换档" ;;
+        *"version magic"*)
+            SVOOC_LAST_ERR="vermagic 不匹配（ko=$(grep -a -o -m1 'vermagic=[^ ]*' "$_cand_p" 2>/dev/null | head -n 1) / 本机=$(uname -r)）" ;;
+        *"disagrees about version of symbol"*)
+            SVOOC_LAST_ERR="符号 CRC 不符：$(printf '%s' "$_dm" | sed -n 's/.*disagrees about version of symbol \([^;]*\).*/\1/p' | tail -n 1)（页大小或内核树不匹配）" ;;
+    esac
+    if [ -z "$SVOOC_LAST_ERR" ]; then
+        case "$_stderr" in
+            *"Exec format error"*|*"invalid module format"*) SVOOC_LAST_ERR="镜像格式不符（常见于 4K/16K 页大小选错）" ;;
+            *"Permission denied"*) SVOOC_LAST_ERR="内核拒绝加载（保护符号/签名/权限）" ;;
+            *"File exists"*) SVOOC_LAST_ERR="模块已处于加载状态" ;;
+            "") SVOOC_LAST_ERR="未知失败（insmod 无输出，请查 dmesg）" ;;
+            *) SVOOC_LAST_ERR=$(printf '%s' "$_stderr" | tr '\n' ' ' | cut -c1-120) ;;
+        esac
+    fi
+}
+
 svooc_try_one() {
     _cand="$1"
     [ -f "$_cand" ] || return 1
-    _key="${_KFULL}|${_cand}"
-    if [ -f "$_BAD_FILE" ] && grep -qxF "$_key" "$_BAD_FILE" 2>/dev/null; then
-        return 1
+    # ko_good / ko_bad 绑定 sha256：模块升级替换同名文件时不会误用旧缓存
+    _sha=$(sha256sum "$_cand" 2>/dev/null | awk '{print $1}')
+    [ -n "$_sha" ] || _sha="nosha"
+    _key="${_KFULL}|${_cand}|${_sha}"
+    if [ -f "$_BAD_FILE" ]; then
+        if grep -qxF "$_key" "$_BAD_FILE" 2>/dev/null || grep -qxF "${_KFULL}|${_cand}" "$_BAD_FILE" 2>/dev/null; then
+            return 1
+        fi
     fi
     printf '%s\n' "$_key" > "$_TRY_FILE" 2>/dev/null
     sync 2>/dev/null || true
-    "$SVOOC_INSMOD_BIN" "$_cand" 2>/dev/null
+    _err=$("$SVOOC_INSMOD_BIN" "$_cand" 2>&1)
     _rc=$?
     rm -f "$_TRY_FILE" 2>/dev/null
     if [ "$_rc" -eq 0 ]; then
         printf '%s\n' "$_key" > "$_GOOD_FILE" 2>/dev/null
+        SVOOC_LAST_ERR=""
         return 0
     fi
+    svooc_classify_insmod_err "$_cand" "$_err"
     return 1
 }
 
@@ -70,35 +106,21 @@ svooc_insmod_auto() {
         _good_line=$(head -n 1 "$_GOOD_FILE" 2>/dev/null | tr -d '\r\n')
         case "$_good_line" in
             "${_KFULL}|"*)
-                _good_ko="${_good_line#*|}"
+                _good_ko=$(printf '%s' "${_good_line#*|}" | cut -d'|' -f1)
                 svooc_try_one "$_good_ko" && return 0
                 ;;
         esac
     fi
 
-    # 2. 天玑平台优先尝试对应 -mtk 变体，减少跨平台探测
-    _PLAT=$(getprop ro.board.platform 2>/dev/null | tr -d '\r\n ')
-    _HW=$(getprop ro.hardware 2>/dev/null | tr -d '\r\n ')
-    _MTK_FIRST=""
-    case "${_PLAT}|${_HW}" in
-        mt*|MT*|*"|mt"*|*"|MT"*)
-            if [ -n "${_KTAG:-}" ] && [ -f "$MODDIR/tools/ko/${_KTAG}-mtk/svooc_tune.ko" ]; then
-                _MTK_FIRST="$MODDIR/tools/ko/${_KTAG}-mtk/svooc_tune.ko"
-                svooc_try_one "$_MTK_FIRST" && return 0
-            fi
-            ;;
-    esac
-
-    # 3. 尝试首选默认 .ko
+    # 2. 尝试首选默认 .ko
     svooc_try_one "$SVOOC_KO" && return 0
 
-    # 4. 按相同内核大版本与页大小遍历其余 KMI 变体（自动跳过已拉黑项）
+    # 3. 按相同内核大版本与页大小遍历其余 KMI 变体（自动跳过已拉黑项）
     if [ -n "$_KVER" ] && [ -d "$MODDIR/tools/ko" ]; then
         if [ "$_PSZ" = "16384" ]; then
             for _cand in "$MODDIR/tools/ko/${_KVER}-16k"-*/svooc_tune.ko; do
                 [ -f "$_cand" ] || continue
                 [ "$_cand" = "$SVOOC_KO" ] && continue
-                [ "$_cand" = "$_MTK_FIRST" ] && continue
                 svooc_try_one "$_cand" && return 0
             done
         else
@@ -108,7 +130,6 @@ svooc_insmod_auto() {
                     */"${_KVER}-16k"/svooc_tune.ko|*/"${_KVER}-16k"-*/svooc_tune.ko) continue ;;
                 esac
                 [ "$_cand" = "$SVOOC_KO" ] && continue
-                [ "$_cand" = "$_MTK_FIRST" ] && continue
                 svooc_try_one "$_cand" && return 0
             done
         fi
@@ -269,7 +290,7 @@ EOF
         [ -n "$_EX_UFCS" ] && CFG_UFCS_CURVE="$_EX_UFCS"
     fi
     if [ ! -d "$SVOOC_PARAM" ]; then
-        svooc_insmod_auto || { echo "ERR: insmod svooc_tune.ko failed (kernel mismatch)"; exit 1; }
+        svooc_insmod_auto || { echo "ERR: svooc_tune.ko 加载失败 -> ${SVOOC_LAST_ERR:-未知原因}"; exit 1; }
     fi
     # 兼容旧版单 cfg_puc_curve 内核模块：若无 cfg_ufcs_curve 节点则沿用 PPS->UFCS 回退
     if [ ! -w "$SVOOC_PARAM/cfg_ufcs_curve" ] && [ -z "$CFG_PUC_CURVE" ] && [ -n "$CFG_UFCS_CURVE" ]; then

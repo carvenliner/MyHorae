@@ -31,7 +31,10 @@
 
 ## 2. 跨内核编译矩阵与 ABI 要点
 
-CI（`.github/workflows/build.yml`）目前覆盖 **12 套** ARM64 GKI 目标（5.15 / 6.1 / 6.6 / 6.12 优先使用 OnePlusOSS 官方内核源码，6.12 未覆盖的 KMI 代际以 AOSP 兜底），产物全部打包至 `horae_policy/tools/ko/<tag>/svooc_tune.ko`：
+CI（`.github/workflows/build.yml`）目前覆盖 **10 套** ARM64 GKI 目标（已按 ABI 去重：符号 CRC 表相同的档位合并，不再按 SoC 重复出包；5.15 / 6.1 / 6.6 / 6.12 优先使用 OnePlusOSS 官方内核源码，6.12 未覆盖的 KMI 代际以 AOSP 兜底），产物全部打包至 `horae_policy/tools/ko/<tag>/svooc_tune.ko`。
+
+> 构建期两道门禁：① `.modinfo` 中出现 VFS 内部命名空间（`filp_open` / `kernel_write` 一类）直接失败；② `nm -u` 的每个未定义符号必须命中该 KMI 的 `Module.symvers`。发布模式另加 `KBUILD_MODPOST_WARN=0`，任何非 KMI 符号在编译期即中断。
+
 
 | Tag 目录 | 内核版本 | 源码来源 | 页大小 | 关键构建选项与说明 |
 |---|---|---|---|---|
@@ -39,7 +42,6 @@ CI（`.github/workflows/build.yml`）目前覆盖 **12 套** ARM64 GKI 目标（
 | `6.1` | Android 14 GKI 6.1 | OnePlusOSS (`sm8650`) | 4K | `-DCONFIG_DEBUG_INFO_BTF_MODULES=1` |
 | `6.6` / `6.6-16k` | Android 15 GKI 6.6 | OnePlusOSS (`mt6991`) | 4K / 16K | 16K 开启 `ARM64_16K_PAGES` |
 | `6.12` / `6.12-16k` | Android 16 GKI 6.12 | OnePlusOSS (`sm8850` OnePlus 15) | 4K / 16K | 开启 `CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y` |
-| `6.12-mtk` / `6.12-16k-mtk` | Android 16 GKI 6.12 | OnePlusOSS (`mt6993` Ace 6 Ultra) | 4K / 16K | 开启 `CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y` |
 | `6.12-kmi1` / `6.12-kmi3` / `6.12-16k-kmi1` / `6.12-16k-kmi3` | Android 16 GKI 6.12 (兜底 KMI) | AOSP (`2025-09` / `2026-09`) | 4K / 16K | OnePlusOSS 未覆盖 KMI 时自动回退 |
 
 ### 关键构建原理
