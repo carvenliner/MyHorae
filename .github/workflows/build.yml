@@ -92,7 +92,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -224,7 +224,7 @@ jobs:
           echo "OK: $(wc -l < /tmp/ko_undef.txt) 个未定义符号全部命中 KMI 导出表"
 
       - name: Upload svooc_tune.ko artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: svooc_tune-${{ matrix.ver }}
           path: dist_ko/${{ matrix.ver }}/svooc_tune.ko
@@ -235,13 +235,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Download compiled .ko artifacts
         if: ${{ needs.build-ko.result == 'success' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: svooc_tune-*
           path: collected_ko
@@ -373,7 +373,7 @@ jobs:
           grep -q '^updateJson=' stage_mod/module.prop
 
       - name: Upload flashable KernelSU/Magisk module zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Horae温控策略自定义_${{ steps.meta.outputs.version }}
           path: stage_mod/
