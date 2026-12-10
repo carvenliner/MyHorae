@@ -375,20 +375,27 @@ void fas_reset_locked(void);
 int calc_chan_delta_ma(int real_temp, int slope_min, int target_temp, int kp_down, int kp_up, int max_drop, int max_rise_warm, int max_rise_cold, bool cold_zone);
 int fas_step_locked(u64 now_ns, int raw_stemp, int btemp, int cur_max_100, int hw_cap_100);
 void fas_maybe_log_unlocked(const char *tag, u64 now_ns, int st, int bt, int out_ma, int ieq_ma, int delta, int hw_cap_ma, int sb, int ss, int sa, int ext, int limit, bool force_log);
-void fas_log_str(const char *msg);
+void fas_log_str(const char *msg, int len);
 
 /*
  * 不引用 vscnprintf / vsnprintf：零售 GKI 只稳定导出 scnprintf（其 CRC 已收录在
  * kmi/<ver>/Module.symvers 中），而 v* 系列在 6.12-kmi1 / kmi3 等档位拿不到权威
  * CRC，modpost 只能写成"无版本符号"，真机加载即 disagrees about version of symbol。
  * 因此格式化放在调用点用 scnprintf 完成，再交给 fas_log_str 加时间戳入环。
+ *
+ * 外层先判 fas_log_en：默认关闭时只花一次 READ_ONCE，不再做 512 字节格式化
+ * （kprobe 上下文里每 tick 都格式化整行是纯浪费，且会多占一份栈）。
  */
 #define fas_log_write(fmt, ...)                                          \
 	do {                                                             \
-		char __fas_line[FAS_LOG_LINE];                           \
+		if (READ_ONCE(fas_log_en)) {                             \
+			char __fas_line[FAS_LOG_LINE];                   \
+			int __fas_n;                                     \
                                                                          \
-		scnprintf(__fas_line, sizeof(__fas_line), fmt, ##__VA_ARGS__); \
-		fas_log_str(__fas_line);                                 \
+			__fas_n = scnprintf(__fas_line, sizeof(__fas_line), \
+					    fmt, ##__VA_ARGS__);         \
+			fas_log_str(__fas_line, __fas_n);                \
+		}                                                        \
 	} while (0)
 int fas_log_get(char *buf, const struct kernel_param *kp);
 bool temp_cooldown_active(int stemp, int btemp);
@@ -434,6 +441,18 @@ void __exit svooc_tune_exit(void);
 static inline bool kaddr_valid(unsigned long p)
 {
 	return p >= KADDR_MIN && p < KADDR_MAX;
+}
+
+/*
+ * 64 位有符号除法：AArch64 基线带 SDIV 指令，clang 对 s64 的 `/` 直接生成
+ * 硬件除法，不产生任何外部符号；反之 lib/math/div64.c 的 div_s64 / div_u64
+ * 是 extern 且未收录在 kmi/<ver>/Module.symvers 里（10 档全缺），一旦引用
+ * 严格 modpost 会直接失败，宽松模式则会编出真机拒载的废件。
+ * 除数为 0 时返回 0：调用点都已限定分母范围，这只是兜底。
+ */
+static inline s64 s64_div(s64 a, s64 b)
+{
+	return b ? a / b : 0;
 }
 
 static inline void tune_lock(unsigned long *flags)

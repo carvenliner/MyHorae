@@ -392,6 +392,27 @@ else
     fail "T14 KMI symvers snapshot invalid:$KMI_BAD"
 fi
 
+# ------------------------------------------------------------
+# T15: 源码禁用"快照外符号" —— 这些 extern 符号不在任何 kmi/<ver>/Module.symvers
+#      里，引用后严格 modpost 直接失败；宽松模式下更糟，会编出 __versions 缺项的
+#      废件，真机 insmod 报 "disagrees about version of symbol"（AGENTS.md 0.3.6）。
+#      改用等价的内联写法：s64_div() 取 div_s64()、scnprintf 取 vscnprintf、
+#      tz_type_name() 取 thermal_zone_device_type()。
+# ------------------------------------------------------------
+BAD_SYM=""
+for sym in div_s64 div_u64 vscnprintf vsnprintf filp_open filp_close kernel_write \
+           thermal_zone_device_type thermal_zone_device_id kasprintf strscpy; do
+    if grep -rn "${sym}(" "$REPO_ROOT/svooc_tune_src" --include=*.c --include=*.h 2>/dev/null \
+        | grep -v ':[0-9]*:[[:space:]]*\*' | grep -q .; then
+        BAD_SYM="$BAD_SYM $sym"
+    fi
+done
+if [ -z "$BAD_SYM" ]; then
+    pass "T15 no out-of-snapshot extern symbols referenced in svooc_tune_src"
+else
+    fail "T15 banned symbol referenced:$BAD_SYM"
+fi
+
 log_line "Summary: PASS=$PASS  FAIL=$FAIL"
 
 if [ -n "$OUT_LOG" ]; then

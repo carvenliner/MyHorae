@@ -50,7 +50,7 @@ python3 scripts/kmi_symvers.py gen|merge|verify ...   # 只解析 ELF，不编�
 3. **禁止设置 `KBUILD_MODPOST_WARN`（任何非空值，包括 `0`，都会让 modpost 进入 `-w` 宽松模式）**。`scripts/Makefile.modpost` 的判断是 `$(if $(KBUILD_MODPOST_WARN),-w)`，只看"是否非空"，不看值。要严格就**不传这个变量**。未定义符号必须在编译期失败。
 4. **新增内核档位必须同时提交 `kmi/<ver>/Module.symvers`**，否则 CI 直接 `::error::` 失败，不允许降级为 warning。
 5. 官方符号集若将来恢复可用，只能作为 `kmi/` 的**补充**（合并去重，同名以官方为准），不得反过来替换或绕过 `kmi/` 快照。
-6. **新增外部符号前，先确认它在全部 10 档 `kmi/*/Module.symvers` 里都有非零 CRC**。只在部分档可得的符号，宁可改代码规避（例如用 `scnprintf` 取代 `vscnprintf`、用逐字节复制取代会被 fortify 插桩的 `memcpy`），也不得"先编出来再说"。
+6. **新增外部符号前，先确认它在全部 10 档 `kmi/*/Module.symvers` 里都有非零 CRC**。只在部分档可得的符号，宁可改代码规避（例如用 `scnprintf` 取代 `vscnprintf`、用 `s64_div()` 内联除法取代 `div_s64`、按 ABI 前缀读 `thermal_zone_device` 的 `type` 字段取代 `thermal_zone_device_type()`、用逐字节复制取代会被 fortify 插桩的 `memcpy`），也不得"先编出来再说"。
 
 ### 0.4 产物有效性硬门禁（缺一不可打包）
 
@@ -121,6 +121,9 @@ sh /data/adb/modules/horae_policy/webroot/chg_ctl.sh diag
 | 在本地/沙箱用 `make` 试编 `.ko` 并据此下结论 | 工具链与内核树未对齐，产物 CRC/告警与 Actions 不一致；编译只允许走 Actions |
 | 内核模块里用 `vscnprintf` / `vsnprintf` / `memcpy` 到定长数组成员 | `v*` 系列在部分 KMI 档无权威 CRC；`memcpy` 会被 fortify 插桩引入 `__warn_printk`，两者都会变成无版本符号 |
 | 引用 `filp_open` / `kernel_write` 写日志 | 零售内核未导出，必失败；改用 module param 导出环形缓冲 |
+| 直接调 `div_s64` / `div_u64` 做 64 位除法 | 二者是 `lib/math/div64.c` 的 extern 符号，10 档快照全缺；AArch64 有 SDIV 指令，写 `a / b` 由 clang 直接生成硬件除法，零外部符号 |
+| 用 `thermal_zone_device_type()` 读温区名 | 6.10 才新增的导出符号，快照里没有；6.12 四档（尤其 kmi1/kmi3）无真机 ko 可反推 CRC。`struct thermal_zone_device` 前两个字段 `int id; char type[20];` 在 5.15/6.1/6.6/6.12 完全一致（GKI 冻结），按偏移 4 读并做可打印校验即可 |
+| 拿"其它档的 CRC"套到 kmi1/kmi3 | 同代际不同冻结日的 CRC 不同；4K 与 16K 也不同（实测 6.12 `0xa1865fe8` vs 6.12-16k `0x109056bd`） |
 | 用 `source` / `eval` 读用户配置 | 配置可写，等于任意代码执行 |
 | 4K 档与 16K 档共用一份 ko | 页大小决定结构体布局，必崩 |
 

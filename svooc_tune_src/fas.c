@@ -8,32 +8,36 @@
  * 入参是调用点已用 scnprintf 格式化好的整行（见 svooc_tune.h 的 fas_log_write 宏），
  * 本函数只负责加时间戳前缀并写入环形缓冲，不引用任何 v*printf 符号。
  */
-void fas_log_str(const char *msg)
+void fas_log_str(const char *msg, int len)
 {
-	char line[FAS_LOG_LINE];
-	int n;
+	char ts[32];
+	int tn, i;
 	unsigned long flags;
 	size_t pos;
 	u64 now_ns;
 
-	if (!READ_ONCE(fas_log_en) || !msg || !msg[0])
+	if (!READ_ONCE(fas_log_en) || !msg || len <= 0)
 		return;
+	if (len > FAS_LOG_LINE - 1)
+		len = FAS_LOG_LINE - 1;
 	now_ns = ktime_get_boottime_ns();
-	n = scnprintf(line, sizeof(line), "[%llums] %s",
-		      (unsigned long long)(now_ns / 1000000ULL), msg);
-	if (n <= 0)
+	tn = scnprintf(ts, sizeof(ts), "[%llums] ",
+		       (unsigned long long)(now_ns / 1000000ULL));
+	if (tn <= 0)
 		return;
 
 	spin_lock_irqsave(&fas_log_lock, flags);
 	pos = fas_log_len % FAS_LOG_CAP;
-	{
-		int i;
-		for (i = 0; i < n; i++) {
-			fas_log_buf[pos] = line[i];
-			pos = (pos + 1) % FAS_LOG_CAP;
-		}
+	/* 时间戳与正文分两段写入，避免在 kprobe 上下文再开一份 512 字节栈缓冲 */
+	for (i = 0; i < tn; i++) {
+		fas_log_buf[pos] = ts[i];
+		pos = (pos + 1) % FAS_LOG_CAP;
 	}
-	fas_log_len += n;
+	for (i = 0; i < len; i++) {
+		fas_log_buf[pos] = msg[i];
+		pos = (pos + 1) % FAS_LOG_CAP;
+	}
+	fas_log_len += (size_t)(tn + len);
 	spin_unlock_irqrestore(&fas_log_lock, flags);
 }
 
@@ -225,7 +229,7 @@ void thermal_chan_push(struct thermal_chan *ch, int real_temp_d10, u64 now_ns)
 		return;
 	}
 	/* 分钟斜率 = ((new_sum - old_sum)/4) * (60000 / dt_ms) = (new_sum - old_sum) * 15000 / dt_ms */
-	slope_raw = div_s64((s64)(new_sum - old_sum) * 15000LL, (s64)dt_ms);
+	slope_raw = s64_div((s64)(new_sum - old_sum) * 15000LL, (s64)dt_ms);
 	ch->slope_d10_per_min = clamp_t(int, (int)slope_raw, -100, 150);
 }
 
@@ -794,7 +798,7 @@ void psy_poll_fn(struct work_struct *work)
 				int vbus_mv = val.intval > 100000 ? (val.intval / 1000) : val.intval;
 				if (vbus_mv >= 4000 && vbus_mv <= 25000) {
 					int pack_mv = atomic_read(&g_is_dual_cell) ? (cur_vbat * 2) : cur_vbat;
-					int est = (int)div_s64((s64)pack_mv * (s64)cur_ibat, (s64)vbus_mv);
+					int est = (int)s64_div((s64)pack_mv * (s64)cur_ibat, (s64)vbus_mv);
 					if (est >= 100 && est <= 15000)
 						cur_ibus = est;
 				}

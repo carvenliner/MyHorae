@@ -560,6 +560,41 @@ int tz_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 	return 0;
 }
 
+/*
+ * 读取温区名（thermal_zone type），不引用任何 thermal 辅助符号。
+ *
+ * 为什么不用 thermal_zone_device_type()：
+ *   6.10 起 struct thermal_zone_device 从 include/linux/thermal.h 移入
+ *   drivers/thermal/thermal_core.h，模块侧看不到字段，只能改调该 helper。
+ *   但它是 6.10 才新增的导出符号，不在 kmi/<ver>/Module.symvers 快照里；
+ *   6.12 四档（尤其 kmi1 / kmi3）没有对应的真机 ko 可反推 CRC，写推测值
+ *   会让真机 insmod 报 "disagrees about version of symbol"（AGENTS.md 0.3）。
+ *
+ * 结构体前缀在 5.15 / 6.1 / 6.6 / 6.12 完全一致（GKI 冻结字段）：
+ *   int id; char type[THERMAL_NAME_LENGTH];  → type 偏移 4，长 20 字节
+ * 读出后逐字节校验可打印 ASCII，不合法直接放弃（fail-closed），
+ * 该温区不参与任何伪造/采样。
+ */
+#define TZ_ABI_TYPE_OFF	4
+#define TZ_ABI_TYPE_LEN	20
+
+static bool tz_type_name(const struct thermal_zone_device *tz, char *out)
+{
+	int i;
+
+	if (!kaddr_valid((unsigned long)tz))
+		return false;
+	if (copy_from_kernel_nofault(out, (const char *)tz + TZ_ABI_TYPE_OFF,
+				     TZ_ABI_TYPE_LEN) != 0)
+		return false;
+	out[TZ_ABI_TYPE_LEN - 1] = '\0';
+	for (i = 0; i < TZ_ABI_TYPE_LEN - 1 && out[i]; i++) {
+		if (out[i] < 0x20 || out[i] > 0x7e)
+			return false;
+	}
+	return i > 0;
+}
+
 int tz_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
 	struct tz_ctx *ctx = (struct tz_ctx *)ri->data;
@@ -570,16 +605,12 @@ int tz_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 	if (!ctx->tz || !ctx->temp || !kaddr_valid((unsigned long)ctx->temp))
 		return 0;
 	{
-		const char *tz_type;
+		char tz_name[TZ_ABI_TYPE_LEN];
+		const char *tz_type = tz_name;
 		int prio = 0, cur_prio;
 		bool allow_spoof = false;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0)
-		tz_type = thermal_zone_device_type(ctx->tz);
-#else
-		tz_type = ctx->tz->type;
-#endif
-		if (!tz_type)
+		if (!tz_type_name(ctx->tz, tz_name))
 			return 0;
 		/* 温区白名单来自加载时配置 cfg_tz_map（名:优先级:是否允许封顶伪造）。
 		 * 规则表在 init 阶段解析一次，此后只读；未命中的温区一律忽略。

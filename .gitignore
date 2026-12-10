@@ -4,3 +4,7 @@
 chg_rust/target/
 horae_policy/webroot/assets/sys_wallpaper.img
 horae_policy/webroot/assets/.sys_wallpaper.stamp
+
+# Python 缓存
+__pycache__/
+*.pyc

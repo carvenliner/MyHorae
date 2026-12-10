@@ -48,7 +48,7 @@ CI（`.github/workflows/build.yml`）目前覆盖 **10 套** ARM64 GKI 目标，
 
 > **档位划分依据是「KMI 代际 × 页大小」，不是 SoC 厂商。** 同一 KMI 下 MTK 与高通的 `__versions` CRC 表完全一致（`6.12-mtk` 曾实测与 `6.12` 逐字节相同），故 `-mtk` / `-qcom` 变体已按 ABI 去重删除。跨平台差异（热区名、`batt_spec_curr`、voocphy/cgcl/puc2 拓扑）全部在运行时探测，不进编译期分支。
 
-**构建期三道门禁**（任一失败即终止打包）：
+**构建期四道门禁**（任一失败即终止打包）：
 1. `.modinfo` 中出现 VFS 内部命名空间（`import_ns=*VFS*`）→ 直接失败，防止内核态文件读写再次混入；
 2. `__versions` 段非空、无 CRC=0 符号、`module_layout` 与该档 `kmi/<ver>/Module.symvers` 完全相等 → 否则失败（缺符号表时 modpost 会把 CRC 全写 0，产物静默变废件）；
 3. `nm -u` 的每个未定义符号必须命中该档 `kmi/<ver>/Module.symvers`，未命中即失败；
@@ -58,6 +58,10 @@ CI（`.github/workflows/build.yml`）目前覆盖 **10 套** ARM64 GKI 目标，
 1. **KMI 符号 CRC（唯一真源是仓库内 `kmi/<ver>/Module.symvers`）**：不再从 `ci.android.com` 在线拉取 `vmlinux.symvers`（该接口已失效，且拉取失败时 modpost 会把全部 CRC 写成 0）。十档快照由真机验证过的发布 `.ko` 的 `__versions` 段反推生成，CI 直接拷入 `$KOUT/Module.symvers`；缺档直接失败。生成/校验：`python3 scripts/kmi_symvers.py gen|verify`。
 2. **OnePlusOSS 断链 Kconfig 清理**：部分厂商开源内核仓库引用了闭源 out-of-tree `Kconfig`，CI 通过 Python 预处理注释缺失的 `source` 行后再执行 `gki_defconfig` + `modules_prepare`。
 3. **编译警告策略**：C 编译阶段在 6.6/6.12 Clang 下遵循零警告约束（`-Wunused-function` / `-Wtautological-bitwise-compare` 等在 `-Werror` 下直接失败）；`modpost` 阶段**完全不传 `KBUILD_MODPOST_WARN`**（传 `0` 也是非空值，会被 `Makefile.modpost` 解释成 `-w` 宽松模式），未定义符号在任何模式下都在编译期中断。
+4. **能用内联/字段就不引新符号**：每引入一个 extern 符号都要在 10 档快照里凑齐 CRC，凑不齐就只能改写法。已经踩过的三处：
+   - 64 位除法用 `s64_div()`（`a / b` 由 AArch64 SDIV 直接生成），不用 `div_s64` / `div_u64`；
+   - 日志格式化用调用点 `scnprintf`，不用 `vscnprintf`（`va_list` 版本在部分 KMI 无权威 CRC）；
+   - 温区名按 ABI 前缀读 `type` 字段（偏移 4，长度 20，`int id; char type[20];` 在 5.15/6.1/6.6/6.12 完全一致），不用 6.10 才有的 `thermal_zone_device_type()` —— 6.12 四档没有真机 ko 可反推它的 CRC，而 4K 与 16K 的 CRC 本就不同（实测 `0xa1865fe8` vs `0x109056bd`），拿一档的值套另一档必然拒载。
 
 ---
 
