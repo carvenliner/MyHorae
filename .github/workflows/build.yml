@@ -195,10 +195,11 @@ jobs:
           if [ "${{ matrix.ver }}" != "5.15" ]; then
             EXTRA_KCFLAGS="-DCONFIG_DEBUG_INFO_BTF_MODULES=1"
           fi
-          # 全模式强制严格：任何未定义符号都在编译期失败，禁止带病打包（AGENTS.md 0.4）
-          MODPOST_WARN=0
-          echo "KBUILD_MODPOST_WARN=$MODPOST_WARN (mode=${{ inputs.mode || 'tag' }})"
-          make -C "$KOUT" M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KCFLAGS="$EXTRA_KCFLAGS" KBUILD_MODPOST_WARN=$MODPOST_WARN modules
+          # 严格 modpost：KBUILD_MODPOST_WARN 必须完全不传。
+          # scripts/Makefile.modpost 用 $(if $(KBUILD_MODPOST_WARN),-w) 判断，
+          # 传 "0" 也是非空值 → 等同 -w 宽松模式，未定义符号只会警告不会失败。
+          echo "modpost: strict (KBUILD_MODPOST_WARN unset)"
+          make -C "$KOUT" M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KCFLAGS="$EXTRA_KCFLAGS" modules
           readelf -r svooc_tune_src/svooc_tune.ko | grep -A 5 "this_module" || true
           mkdir -p "dist_ko/${{ matrix.ver }}"
           cp -f svooc_tune_src/svooc_tune.ko "dist_ko/${{ matrix.ver }}/svooc_tune.ko"

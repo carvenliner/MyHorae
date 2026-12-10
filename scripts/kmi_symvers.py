@@ -65,29 +65,35 @@ def crc_table(path):
 
 
 def read_symvers(path):
+    """返回 {symbol: (crc, modname, export, namespace)}。
+
+    modpost 的 read_dump() 用 strchr('\\t') 硬切 4 个字段
+    （crc / sym / module / export / namespace），缺任何一个 tab 都直接
+    fatal("parse error in symbol dump file")，因此解析时必须容忍旧的四列文件。
+    """
     table = {}
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) < 2:
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) < 2:
                 continue
             try:
-                crc = int(parts[0], 16)
+                crc = int(cols[0], 16)
             except ValueError:
                 continue
-            table[parts[1]] = (crc, parts)
+            cols += [""] * (5 - len(cols))
+            table[cols[1]] = (crc, cols[2] or "KMI", cols[3] or EXPORT_TYPE, cols[4])
     return table
 
 
 def write_symvers(table, path):
+    """输出 modpost 可解析的 5 字段格式：crc\\tsym\\tmodule\\texport\\tnamespace"""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     lines = []
     for sym in sorted(table, key=lambda s: (s != "module_layout", s)):
-        crc, cols = table[sym]
-        if len(cols) >= 4:
-            lines.append("\t".join(cols[:4]) + "\n")
-        else:
-            lines.append(f"0x{crc:08x}\t{sym}\tKMI\t{EXPORT_TYPE}\n")
+        crc, modname, export, namespace = table[sym]
+        export = export if export in ("EXPORT_SYMBOL", "EXPORT_SYMBOL_GPL") else EXPORT_TYPE
+        lines.append(f"0x{crc:08x}\t{sym}\t{modname or 'KMI'}\t{export}\t{namespace}\n")
     with open(path, "w", encoding="utf-8") as f:
         f.writelines(lines)
 
@@ -104,7 +110,7 @@ def cmd_gen(ko_dir, out_dir):
         if "module_layout" not in tbl:
             raise SystemExit(f"ERROR: {ver} 的 __versions 里没有 module_layout，产物无 CRC")
         out = os.path.join(out_dir, ver, "Module.symvers")
-        write_symvers({s: (c, [f"0x{c:08x}", s, "KMI", EXPORT_TYPE]) for s, c in tbl.items()}, out)
+        write_symvers({s: (c, "KMI", EXPORT_TYPE, "") for s, c in tbl.items()}, out)
         print(f"{ver:22s} {len(tbl):3d} symbols  module_layout=0x{tbl['module_layout']:08x}")
 
 

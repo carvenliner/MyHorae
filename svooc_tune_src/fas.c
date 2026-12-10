@@ -1,30 +1,28 @@
 #include "svooc_tune.h"
 
 /* ---- FAS in-memory ring log ----
- * Written in atomic context (kprobe handler) via spinlock; dumped to a plain
- * file on reload=2 from process context. No sysfs/proc node, no daemon, no polling.
+ * Written in atomic context (kprobe handler) via spinlock; dumped through a
+ * module parameter on read. No sysfs/proc node, no daemon, no polling.
  * fas_log_en=0 (default): completely silent, zero overhead.
+ *
+ * 入参是调用点已用 scnprintf 格式化好的整行（见 svooc_tune.h 的 fas_log_write 宏），
+ * 本函数只负责加时间戳前缀并写入环形缓冲，不引用任何 v*printf 符号。
  */
-void fas_log_write(const char *fmt, ...)
+void fas_log_str(const char *msg)
 {
-	va_list args;
 	char line[FAS_LOG_LINE];
-	int n, payload;
+	int n;
 	unsigned long flags;
 	size_t pos;
 	u64 now_ns;
 
-	if (!READ_ONCE(fas_log_en))
+	if (!READ_ONCE(fas_log_en) || !msg || !msg[0])
 		return;
 	now_ns = ktime_get_boottime_ns();
-	n = scnprintf(line, sizeof(line), "[%llums] ",
-		      (unsigned long long)(now_ns / 1000000ULL));
-	va_start(args, fmt);
-	payload = vscnprintf(line + n, sizeof(line) - n, fmt, args);
-	va_end(args);
-	if (payload <= 0)
+	n = scnprintf(line, sizeof(line), "[%llums] %s",
+		      (unsigned long long)(now_ns / 1000000ULL), msg);
+	if (n <= 0)
 		return;
-	n += payload;
 
 	spin_lock_irqsave(&fas_log_lock, flags);
 	pos = fas_log_len % FAS_LOG_CAP;

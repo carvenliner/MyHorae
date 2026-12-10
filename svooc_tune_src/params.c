@@ -288,7 +288,18 @@ int parse_tz_map_str(const char *s, struct tz_rule *out, int max_n)
 		if (*p && *p != ',' && *p != ' ' && *p != '\n' && *p != '\r')
 			return -EINVAL;
 
-		memcpy(out[n].name, name, len);
+		/*
+		 * 逐字节复制而非 memcpy：clang 的 -fsanitize=array-bounds 与
+		 * __builtin_object_size 无法证明 len < sizeof(out[n].name)，
+		 * 会为 memcpy 插入 __memcpy_chk 失败分支并引用 __warn_printk。
+		 * 该符号在 6.12-kmi1/kmi3 等档位没有权威 CRC，会变成无版本符号。
+		 */
+		{
+			int i;
+
+			for (i = 0; i < len; i++)
+				out[n].name[i] = name[i];
+		}
 		out[n].name[len] = '\0';
 		out[n].prio = prio;
 		out[n].spoof = (bool)spoof;

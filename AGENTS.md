@@ -23,8 +23,17 @@
 | `git tag v*` | **禁止**，会直接触发 Release 发布 |
 | 创建 / 合并 PR | **禁止**，除非用户明确要求 |
 | 改 `horae_policy/module.prop` 版本号 | **禁止**，发布流程负责，本地调试用的临时版本号不得提交 |
+| 在本地 / 沙箱里编译 `.ko`（`make`、`clang -c`、`modpost`、clone 内核源码后构建） | **禁止**。内核模块**只能在 GitHub Actions 上编译**（`build.yml` 的 10 档矩阵），本地没有对齐的工具链与内核树，编出来的结论不作数 |
 
 改完代码的正确交付方式：**本地提交 + 把 `git diff` 贴给用户 + 说明验证结果**，等用户说"推"再推。
+
+本地**允许**执行的只有静态/离线检查（不产生编译产物）：
+
+```sh
+sh -n horae_policy/webroot/*.sh horae_policy/webroot/features/*.sh
+sh tests/run_tests.sh
+python3 scripts/kmi_symvers.py gen|merge|verify ...   # 只解析 ELF，不编译
+```
 
 **禁止为了让 CI 变绿而修改测试断言、放宽校验、注释掉门禁。** 红就是红，先查根因。
 
@@ -38,9 +47,10 @@
    ```
    数据来自**真机验证过的发布 .ko** 的 `__versions` 段反推，CRC 与零售内核一致。
 2. **禁止恢复 AOSP 在线拉取**（`ci.android.com/builds/.../vmlinux.symvers`）。该接口已失效（`status.json` 返回空 `targets`），且在拉取失败时 modpost 会把全部 CRC 写成 0 —— 静默产出废件，比编译失败危险得多。
-3. **禁止 `KBUILD_MODPOST_WARN=1` 掩盖失败**。全模式一律 `KBUILD_MODPOST_WARN=0`，未定义符号必须在编译期报错。
+3. **禁止设置 `KBUILD_MODPOST_WARN`（任何非空值，包括 `0`，都会让 modpost 进入 `-w` 宽松模式）**。`scripts/Makefile.modpost` 的判断是 `$(if $(KBUILD_MODPOST_WARN),-w)`，只看"是否非空"，不看值。要严格就**不传这个变量**。未定义符号必须在编译期失败。
 4. **新增内核档位必须同时提交 `kmi/<ver>/Module.symvers`**，否则 CI 直接 `::error::` 失败，不允许降级为 warning。
 5. 官方符号集若将来恢复可用，只能作为 `kmi/` 的**补充**（合并去重，同名以官方为准），不得反过来替换或绕过 `kmi/` 快照。
+6. **新增外部符号前，先确认它在全部 10 档 `kmi/*/Module.symvers` 里都有非零 CRC**。只在部分档可得的符号，宁可改代码规避（例如用 `scnprintf` 取代 `vscnprintf`、用逐字节复制取代会被 fortify 插桩的 `memcpy`），也不得"先编出来再说"。
 
 ### 0.4 产物有效性硬门禁（缺一不可打包）
 
@@ -108,6 +118,9 @@ sh /data/adb/modules/horae_policy/webroot/chg_ctl.sh diag
 | 用 `vermagic` 相同判断 ABI 兼容 | ABI 看 `__versions` 的 CRC 表，不看版本字符串 |
 | CI 全绿就发版 | 缺 `Module.symvers` 时会编出 `__versions` 为空 / 全 0 的废件，CI 仍是绿的 |
 | 为"兼容"把 `KBUILD_MODPOST_WARN` 设为 1 | 掩盖未定义符号，把编译期问题推迟到用户真机 |
+| 设 `KBUILD_MODPOST_WARN=0` 以为就是严格模式 | `Makefile.modpost` 用 `$(if $(KBUILD_MODPOST_WARN),-w)` 判断，**传 `0` 也是非空 → 仍是宽松**；必须完全不传 |
+| 在本地/沙箱用 `make` 试编 `.ko` 并据此下结论 | 工具链与内核树未对齐，产物 CRC/告警与 Actions 不一致；编译只允许走 Actions |
+| 内核模块里用 `vscnprintf` / `vsnprintf` / `memcpy` 到定长数组成员 | `v*` 系列在部分 KMI 档无权威 CRC；`memcpy` 会被 fortify 插桩引入 `__warn_printk`，两者都会变成无版本符号 |
 | 引用 `filp_open` / `kernel_write` 写日志 | 零售内核未导出，必失败；改用 module param 导出环形缓冲 |
 | 用 `source` / `eval` 读用户配置 | 配置可写，等于任意代码执行 |
 | 4K 档与 16K 档共用一份 ko | 页大小决定结构体布局，必崩 |

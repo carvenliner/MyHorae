@@ -375,7 +375,21 @@ void fas_reset_locked(void);
 int calc_chan_delta_ma(int real_temp, int slope_min, int target_temp, int kp_down, int kp_up, int max_drop, int max_rise_warm, int max_rise_cold, bool cold_zone);
 int fas_step_locked(u64 now_ns, int raw_stemp, int btemp, int cur_max_100, int hw_cap_100);
 void fas_maybe_log_unlocked(const char *tag, u64 now_ns, int st, int bt, int out_ma, int ieq_ma, int delta, int hw_cap_ma, int sb, int ss, int sa, int ext, int limit, bool force_log);
-void fas_log_write(const char *fmt, ...);
+void fas_log_str(const char *msg);
+
+/*
+ * 不引用 vscnprintf / vsnprintf：零售 GKI 只稳定导出 scnprintf（其 CRC 已收录在
+ * kmi/<ver>/Module.symvers 中），而 v* 系列在 6.12-kmi1 / kmi3 等档位拿不到权威
+ * CRC，modpost 只能写成"无版本符号"，真机加载即 disagrees about version of symbol。
+ * 因此格式化放在调用点用 scnprintf 完成，再交给 fas_log_str 加时间戳入环。
+ */
+#define fas_log_write(fmt, ...)                                          \
+	do {                                                             \
+		char __fas_line[FAS_LOG_LINE];                           \
+                                                                         \
+		scnprintf(__fas_line, sizeof(__fas_line), fmt, ##__VA_ARGS__); \
+		fas_log_str(__fas_line);                                 \
+	} while (0)
 int fas_log_get(char *buf, const struct kernel_param *kp);
 bool temp_cooldown_active(int stemp, int btemp);
 void psy_poll_fn(struct work_struct *work);
