@@ -141,7 +141,16 @@ MyHorae/
 ├── build.sh                         # 本地构建脚本
 ├── update.json / changelog.md       # KernelSU 在线更新元数据（由发布流程同步）
 ├── .github/workflows/build.yml      # 跨内核矩阵编译、静态检查与 Release 打包
-├── svooc_tune_src/                  # SVOOC 温控微调内核模块 (C / GKI ARM64)
+├── svooc_tune_src/                  # SVOOC 温控微调内核模块 (C / GKI ARM64)，多文件架构
+│   ├── svooc_tune.h                 # 共享声明：结构体、宏、全局状态、fas_log_write 宏
+│   ├── main.c                       # 模块 init/exit：注册与注销全部 kprobe/kretprobe
+│   ├── hooks.c                      # hook 回调（cgcl / puc / voocphy / tz）与 strategy_ret_common
+│   ├── reverse.c                    # A64 指令扫描：ADRP+ADD 解析、cgcl/puc 策略描述符定位
+│   ├── reverse_voocphy.c            # voocphy set_fastchg_current 扫描与参数寄存器格式化
+│   ├── params.c                     # module_param 定义、配置串白名单解析、fas_log 参数
+│   ├── tune_state.c                 # 全局状态、DEFINE_RAW_SPINLOCK、原子量、参数 ops
+│   ├── tune_util.c                  # 带状态检查的内存读取 rd_u32_checked / rd_u64_checked / rd_mem
+│   └── fas.c                        # FAS 温控环、壳温/电芯/AP 斜率、内存环形日志
 ├── kmi/<ver>/Module.symvers         # 每档内核的 KMI 符号 CRC 表（ko 编译的唯一真源，见 0.3）
 ├── scripts/kmi_symvers.py           # 符号表生成 / 合并 / 校验工具（gen | merge | verify）
 ├── chg_rust/                        # Rust 侧原生工具源码
@@ -196,7 +205,7 @@ MyHorae/
 
 ---
 
-## 3. 内核模块 (`svooc_tune_src/svooc_tune.c`) 规范
+## 3. 内核模块 (`svooc_tune_src/`) 规范
 
 1. **并发与锁安全**
    - 必须使用标准内核自旋锁 `DEFINE_RAW_SPINLOCK(...)` + `raw_spin_lock_irqsave()` / `raw_spin_unlock_irqrestore()`。

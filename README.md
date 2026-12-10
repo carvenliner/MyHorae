@@ -56,9 +56,11 @@ MyHorae/
 ├── docs/OPPO_CHARGING_THERMAL_ARCH.md # OPPO 四层充电温控架构与瓶颈排障详解
 ├── 源码说明.md                       # 源码结构与本地打包说明
 ├── tests/run_tests.sh               # 离线自动化回归测试套件（接入 CI）
-├── svooc_tune_src/                  # SVOOC 温控微调内核模块 (C / GKI ARM64)
+├── svooc_tune_src/                  # SVOOC 温控微调内核模块（多文件：main/hooks/reverse/params/fas…）
+├── kmi/<ver>/Module.symvers         # 10 档 KMI 符号 CRC 快照（modpost 唯一符号来源）
+├── scripts/kmi_symvers.py           # 符号表 gen / merge / verify 工具
 ├── chg_rust/                        # Rust 原生注入器 (chg_inject) 与天玑 thermal_core GOT Hook (chg_hook)
-├── .github/workflows/build.yml      # 12 目标跨内核编译、测试门禁与 Release 发布
+├── .github/workflows/build.yml      # 10 档跨内核编译、测试门禁与 Release 发布
 └── horae_policy/                    # 模块打包根目录
     ├── module.prop / customize.sh / service.sh / uninstall.sh
     ├── tools/                       # 预编译二进制与 tools/ko/<tag>/svooc_tune.ko

@@ -1,6 +1,6 @@
 # `svooc_tune.ko` 跨内核与 Hook 适配指南
 
-本文档面向后续接手本仓库的开发者与 AI 助手，系统说明 `svooc_tune_src/svooc_tune.c` 的工作机制、跨内核 GKI 矩阵编译原理、运行时加载逻辑及新增内核/机型适配的标准流程。
+本文档面向后续接手本仓库的开发者与 AI 助手，系统说明 `svooc_tune_src/`（多文件架构：`main.c` 注册 hook、`hooks.c` 回调、`reverse*.c` 指令扫描、`params.c` 参数与配置、`tune_state.c` 全局状态、`tune_util.c` 安全读取、`fas.c` 温控环与环形日志）的工作机制、跨内核矩阵编译原理、运行时加载逻辑及新增内核/机型适配的标准流程。
 
 ---
 
@@ -87,12 +87,13 @@ CI（`.github/workflows/build.yml`）目前覆盖 **10 套** ARM64 GKI 目标，
 
 当新机型升级到新的 GKI 分支（如 `6.12` 新 KMI 或 `6.18`）导致 `insmod` 报 `Exec format error` / `Invalid argument` / symbol CRC mismatch 时：
 
-1. 在真机获取 `uname -r`（确认内核大版本与 KMI 日期，如 `android16-6.12-2026-xx`）及 `getconf PAGESIZE`（`4096` 或 `16384`）。
+1. 在真机获取 `uname -r`（确认内核大版本与 KMI 日期，如 `android16-6.12-2026-xx`）及 `getconf PAGESIZE`（`4096` 或 `16384`）；确认 `__versions` 中 `module_layout` 的 CRC，与现有 10 档逐一比对是否已有 ABI 等价档。
 2. 在 `.github/workflows/build.yml` 的 `build-ko.strategy.matrix.include` 中新增一条矩阵项：
    - `ver`：遵循 `<major.minor>[-16k][-kmiN]` 命名（与 `svooc_insmod_auto()` 通配符自动兼容，无需改 Shell 代码）。
-   - `repo` / `branch` / `ci_branch` / `target` / `page_size`：填写对应 AOSP/厂商内核分支与 `ci.android.com` 的 `vmlinux.symvers` 目标。
-3. 提交触发 CI `build_only` 模式验证 10+ 矩阵全部编过且通过 `readelf -h` AArch64 校验。
-4. 在目标真机安装测试，运行：
+   - `repo` / `branch` / `page_size`：填写厂商内核分支与页大小；优先在 OnePlusOSS 组织下找分支（适配范围见第 2 节声明）。
+3. **同时提交 `kmi/<ver>/Module.symvers`**：从真机可加载的同 KMI 发布 `.ko` 用 `python3 scripts/kmi_symvers.py gen <ko_root> kmi` 反推。缺这一档 CI 会直接 `::error::` 失败——不允许"没有符号表先编出来"。
+4. 提交触发 CI `build_only` 模式验证：全矩阵编过、`kmi_symvers.py verify` 通过（`__versions` 非空、无 CRC=0、`module_layout` 匹配）。
+5. 在目标真机安装测试，运行：
    ```sh
    sh /data/adb/modules/horae_policy/webroot/chg_ctl.sh diag
    ```
