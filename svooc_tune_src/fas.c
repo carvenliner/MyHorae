@@ -1,19 +1,4 @@
 #include "svooc_tune.h"
-#include <linux/fs.h>
-
-/* kernel_write is namespace-exported with two different names depending on
- * which symbol table is consulted:
- *   - build time (GKI vmlinux.symvers, android15-6.6):
- *       VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver
- *   - runtime (OnePlusOSS official kernel, sm8550-5.15 / mt6991-6.6):
- *       ANDROID_GKI_VFS_EXPORT_ONLY
- * 6.1 / 6.12 OnePlus kernels export kernel_write globally (no namespace).
- * modpost only requires that a used symbol's namespace appears in the
- * module's import list; extra imports and the empty namespace are ignored.
- * Importing both keeps every matrix target buildable and loadable.
- */
-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
-MODULE_IMPORT_NS(ANDROID_GKI_VFS_EXPORT_ONLY);
 
 /* ---- FAS in-memory ring log ----
  * Written in atomic context (kprobe handler) via spinlock; dumped to a plain
@@ -54,41 +39,52 @@ void fas_log_write(const char *fmt, ...)
 	spin_unlock_irqrestore(&fas_log_lock, flags);
 }
 
-int fas_log_dump_to_file(void)
+/* Read the tail of the in-memory ring log through a plain module parameter.
+ *
+ * 之前用 VFS 接口（打开文件 + 写入）直接落盘，但:
+ *   - 打开文件的符号在零售内核未导出 (Unknown symbol, err -2)
+ *   - 写入文件的符号是 Android 15 GKI 的保护符号 (err -13)
+ * 两者都会让 insmod 直接 EPERM。模块参数读取走 sysfs/proc 既有路径，
+ * 不引入任何 VFS 依赖，单次最多返回 PAGE_SIZE（取最新的尾部）。
+ */
+int fas_log_get(char *buf, const struct kernel_param *kp)
 {
-	static const char path[] = "/data/adb/horae_policy/fas_capture.log";
-	struct file *filp;
-	loff_t pos = 0;
-	size_t total, start, n1, n2;
 	unsigned long flags;
-	int ret;
+	size_t used, start, want;
+	int n = 0;
 
 	if (!READ_ONCE(fas_log_en))
-		return -EINVAL;
+		return scnprintf(buf, PAGE_SIZE,
+				 "en=0 (set fas_log_en=1 to record)\n");
+
+	want = PAGE_SIZE - 1;
 
 	spin_lock_irqsave(&fas_log_lock, flags);
 	if (fas_log_len > FAS_LOG_CAP) {
+		used = FAS_LOG_CAP;
 		start = fas_log_len % FAS_LOG_CAP;
-		total = FAS_LOG_CAP;
 	} else {
+		used = fas_log_len;
 		start = 0;
-		total = fas_log_len;
 	}
-	n1 = min(total, (size_t)(FAS_LOG_CAP - start));
-	n2 = total - n1;
+	if (used > want) {
+		start = (start + (used - want)) % FAS_LOG_CAP;
+		used = want;
+	}
+	while (used > 0 && n < (int)want) {
+		buf[n++] = fas_log_buf[start];
+		start = (start + 1) % FAS_LOG_CAP;
+		used--;
+	}
 	spin_unlock_irqrestore(&fas_log_lock, flags);
 
-	if (total == 0)
-		return -ENODATA;
-
-	filp = filp_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-	if (IS_ERR(filp))
-		return PTR_ERR(filp);
-	ret = (int)kernel_write(filp, fas_log_buf + start, n1, &pos);
-	if (ret >= 0 && n2 > 0)
-		ret = (int)kernel_write(filp, fas_log_buf, n2, &pos);
-	filp_close(filp, NULL);
-	return ret < 0 ? ret : 0;
+	/* 丢掉可能被截断的最后半行，保证每行完整 */
+	while (n > 0 && buf[n - 1] != '\n')
+		n--;
+	if (n == 0)
+		buf[n++] = '\n';
+	buf[n] = '\0';
+	return n;
 }
 
 int vcmp_cell_mv(int vbat_mv)

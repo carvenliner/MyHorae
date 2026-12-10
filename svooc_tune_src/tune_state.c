@@ -319,6 +319,8 @@ const struct kernel_param_ops status_ops = { .get = status_get };
 
 const struct kernel_param_ops fas_diag_ops = { .get = fas_diag_get };
 
+const struct kernel_param_ops fas_log_ops = { .get = fas_log_get };
+
 const struct kernel_param_ops hw_raw_ops = { .get = hw_raw_get };
 
 struct kprobe voocphy_kp = {

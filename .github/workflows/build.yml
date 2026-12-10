@@ -70,22 +70,22 @@ jobs:
             ci_branch: 'aosp_kernel-common-android15-6.6'
             target: 'kernel_aarch64_16k'
             page_size: '16k'
-          - ver: '6.6-qcom'
-            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750.git'
-            branch: 'oneplus/sm8750_b_16.0.0_oneplus_13'
-            ci_branch: 'aosp_kernel-common-android15-6.6'
-            target: 'kernel_aarch64'
-            page_size: '4k'
           - ver: '6.12'
             repo: 'https://github.com/OnePlusOSS/android_kernel_common_oneplus_sm8850.git'
             branch: 'oneplus/sm8850_b_16.0.0_oneplus_15'
             ci_branch: 'aosp_kernel-common-android16-6.12'
             target: 'kernel_aarch64'
             page_size: '4k'
-          - ver: '6.12-mtk'
-            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_mt6993.git'
-            branch: 'oneplus/mt6993_b_16.0_ace_6_ultra'
-            ci_branch: 'aosp_kernel-common-android16-6.12'
+          - ver: '6.12-kmi1'
+            repo: 'https://android.googlesource.com/kernel/common'
+            branch: 'android16-6.12-2025-09'
+            ci_branch: 'aosp_kernel-common-android16-6.12-2025-09'
+            target: 'kernel_aarch64'
+            page_size: '4k'
+          - ver: '6.12-kmi3'
+            repo: 'https://android.googlesource.com/kernel/common'
+            branch: 'android16-6.12-2026-09'
+            ci_branch: 'aosp_kernel-common-android16-6.12-2026-09'
             target: 'kernel_aarch64'
             page_size: '4k'
           - ver: '6.12-16k'
@@ -94,37 +94,18 @@ jobs:
             ci_branch: 'aosp_kernel-common-android16-6.12'
             target: 'kernel_aarch64_16k'
             page_size: '16k'
-          - ver: '6.12-16k-mtk'
-            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_mt6993.git'
-            branch: 'oneplus/mt6993_b_16.0_ace_6_ultra'
-            ci_branch: 'aosp_kernel-common-android16-6.12'
+          - ver: '6.12-16k-kmi1'
+            repo: 'https://android.googlesource.com/kernel/common'
+            branch: 'android16-6.12-2025-09'
+            ci_branch: 'aosp_kernel-common-android16-6.12-2025-09'
             target: 'kernel_aarch64_16k'
             page_size: '16k'
-          # ---- AOSP GKI 兜底变体（当前仅适配 OnePlus，已注释停用；如需覆盖非 OnePlus/其他 KMI 代际可取消注释）----
-          # - ver: '6.12-kmi1'
-          #   repo: 'https://android.googlesource.com/kernel/common'
-          #   branch: 'android16-6.12-2025-09'
-          #   ci_branch: 'aosp_kernel-common-android16-6.12-2025-09'
-          #   target: 'kernel_aarch64'
-          #   page_size: '4k'
-          # - ver: '6.12-kmi3'
-          #   repo: 'https://android.googlesource.com/kernel/common'
-          #   branch: 'android16-6.12-2026-09'
-          #   ci_branch: 'aosp_kernel-common-android16-6.12-2026-09'
-          #   target: 'kernel_aarch64'
-          #   page_size: '4k'
-          # - ver: '6.12-16k-kmi1'
-          #   repo: 'https://android.googlesource.com/kernel/common'
-          #   branch: 'android16-6.12-2025-09'
-          #   ci_branch: 'aosp_kernel-common-android16-6.12-2025-09'
-          #   target: 'kernel_aarch64_16k'
-          #   page_size: '16k'
-          # - ver: '6.12-16k-kmi3'
-          #   repo: 'https://android.googlesource.com/kernel/common'
-          #   branch: 'android16-6.12-2026-09'
-          #   ci_branch: 'aosp_kernel-common-android16-6.12-2026-09'
-          #   target: 'kernel_aarch64_16k'
-          #   page_size: '16k'
+          - ver: '6.12-16k-kmi3'
+            repo: 'https://android.googlesource.com/kernel/common'
+            branch: 'android16-6.12-2026-09'
+            ci_branch: 'aosp_kernel-common-android16-6.12-2026-09'
+            target: 'kernel_aarch64_16k'
+            page_size: '16k'
 
     steps:
       - name: Checkout repository
@@ -223,10 +204,42 @@ jobs:
           if [ "${{ matrix.ver }}" != "5.15" ]; then
             EXTRA_KCFLAGS="-DCONFIG_DEBUG_INFO_BTF_MODULES=1"
           fi
-          make -C "$KOUT" M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KCFLAGS="$EXTRA_KCFLAGS" KBUILD_MODPOST_WARN=1 modules
+          # 发布模式必须严格：非 KMI 符号在编译期就失败，禁止带病打包
+          MODPOST_WARN=1
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.mode }}" = "build_and_release" ]; then
+            MODPOST_WARN=0
+          fi
+          echo "KBUILD_MODPOST_WARN=$MODPOST_WARN (mode=${{ inputs.mode || 'tag' }})"
+          make -C "$KOUT" M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KCFLAGS="$EXTRA_KCFLAGS" KBUILD_MODPOST_WARN=$MODPOST_WARN modules
           readelf -r svooc_tune_src/svooc_tune.ko | grep -A 5 "this_module" || true
           mkdir -p "dist_ko/${{ matrix.ver }}"
           cp -f svooc_tune_src/svooc_tune.ko "dist_ko/${{ matrix.ver }}/svooc_tune.ko"
+
+      - name: KMI symbol & VFS namespace guard
+        run: |
+          set -euo pipefail
+          KO="dist_ko/${{ matrix.ver }}/svooc_tune.ko"
+          echo "=== 1. import_ns 检查（VFS 内部命名空间在零售内核不可用）==="
+          NS=$(strings "$KO" | grep '^import_ns=' || true)
+          echo "${NS:-（无 import_ns）}"
+          if printf '%s\n' "$NS" | grep -qiE 'VFS|am_NOT_a_driver'; then
+            echo "::error::[${{ matrix.ver }}] 依赖 VFS 内部命名空间，零售内核未导出，真机必报 Unknown/Protected symbol"
+            exit 1
+          fi
+          echo "=== 2. 未定义符号 vs KMI 导出白名单 ==="
+          if [ ! -s kernel_tree/Module.symvers ]; then
+            echo "::warning::缺少 Module.symvers，跳过白名单比对"
+            exit 0
+          fi
+          awk -F'\t' 'NF>=2 {print $2}' kernel_tree/Module.symvers | sort -u > /tmp/kmi_allow.txt
+          nm -u "$KO" | awk '{print $2}' | sed 's/@.*$//' | sort -u > /tmp/ko_undef.txt
+          BAD=$(comm -23 /tmp/ko_undef.txt /tmp/kmi_allow.txt || true)
+          if [ -n "$BAD" ]; then
+            echo "::error::[${{ matrix.ver }}] 以下符号不在该 KMI 导出表中，零售内核会报 Unknown symbol："
+            echo "$BAD"
+            exit 1
+          fi
+          echo "OK: $(wc -l < /tmp/ko_undef.txt) 个未定义符号全部命中 KMI 导出表"
 
       - name: Upload svooc_tune.ko artifact
         uses: actions/upload-artifact@v4
@@ -370,6 +383,8 @@ jobs:
           done
           echo "Verified $KO_COUNT AArch64 .ko modules"
           [ "$KO_COUNT" -ge 8 ] || { echo "ERROR: expected >= 8 .ko modules, got $KO_COUNT" >&2; exit 1; }
+          echo "=== 4.5 ABI 去重（CRC 表相同即为冗余档，必须合并）==="
+          python3 tests/ko_abi_dedupe.py stage_mod/tools/ko
           echo "=== 5. Verify module.prop fields ==="
           grep -q '^version=' stage_mod/module.prop
           grep -q '^versionCode=' stage_mod/module.prop

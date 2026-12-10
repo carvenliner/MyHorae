@@ -320,6 +320,7 @@ extern const struct kernel_param_ops reload_ops;
 extern const struct kernel_param_ops vp_ok_ops;
 extern const struct kernel_param_ops status_ops;
 extern const struct kernel_param_ops fas_diag_ops;
+extern const struct kernel_param_ops fas_log_ops;
 extern const struct kernel_param_ops hw_raw_ops;
 extern int fas_log_en;
 extern char fas_log_buf[FAS_LOG_CAP];
@@ -375,7 +376,7 @@ int calc_chan_delta_ma(int real_temp, int slope_min, int target_temp, int kp_dow
 int fas_step_locked(u64 now_ns, int raw_stemp, int btemp, int cur_max_100, int hw_cap_100);
 void fas_maybe_log_unlocked(const char *tag, u64 now_ns, int st, int bt, int out_ma, int ieq_ma, int delta, int hw_cap_ma, int sb, int ss, int sa, int ext, int limit, bool force_log);
 void fas_log_write(const char *fmt, ...);
-int fas_log_dump_to_file(void);
+int fas_log_get(char *buf, const struct kernel_param *kp);
 bool temp_cooldown_active(int stemp, int btemp);
 void psy_poll_fn(struct work_struct *work);
 int enable_set(const char *val, const struct kernel_param *kp);

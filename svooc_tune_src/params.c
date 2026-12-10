@@ -89,7 +89,7 @@ MODULE_PARM_DESC(fas_spoof_target_d10, "FAS: AP zone spoof target in 0.1C (load-
 module_param(fas_win_gap_s, int, 0444);
 MODULE_PARM_DESC(fas_win_gap_s, "FAS: thermal window gap reset in seconds (load-time once)");
 module_param(fas_log_en, int, 0444);
-MODULE_PARM_DESC(fas_log_en, "FAS in-memory ring log: 0=off(no trace, default), 1=record; dump via reload=2 to /data/adb/horae_policy/fas_capture.log");
+MODULE_PARM_DESC(fas_log_en, "FAS in-memory ring log: 0=off(no trace, default), 1=record; read via fas_log");
 int enable_set(const char *val, const struct kernel_param *kp)
 {
 	bool v = false;
@@ -309,15 +309,11 @@ int reload_set(const char *val, const struct kernel_param *kp)
 		return ret;
 	if (!v)
 		return 0;
-	/* reload=2: dump in-memory FAS ring log to a plain data file (no new node). */
+	/* reload=2 保留兼容位：内核不再落盘（VFS 符号在零售内核不可用），
+	 * 日志改由只读参数 fas_log 读取，用户态可轮询或 cat。 */
 	if (v == 2) {
-		int drc = fas_log_dump_to_file();
-		if (drc == 0)
-			pr_info("svooc_tune: FAS log dumped (%zu bytes) to /data/adb/horae_policy/fas_capture.log\n",
-				fas_log_len < FAS_LOG_CAP ? fas_log_len : FAS_LOG_CAP);
-		else
-			pr_warn("svooc_tune: FAS log dump failed (rc=%d, en=%d)\n", drc, fas_log_en);
-		return drc == 0 ? 0 : -EIO;
+		pr_info("svooc_tune: FAS log is available at /sys/module/svooc_tune/parameters/fas_log\n");
+		return -EOPNOTSUPP;
 	}
 
 	n = parse_steps_str(cfg_steps, next.steps, MAX_CFG_STEPS);
@@ -527,6 +523,8 @@ int fas_diag_get(char *buf, const struct kernel_param *kp)
 }
 
 module_param_cb(fas_diag, &fas_diag_ops, NULL, 0444);
+module_param_cb(fas_log, &fas_log_ops, NULL, 0444);
+MODULE_PARM_DESC(fas_log, "read: tail of FAS in-memory ring log (requires fas_log_en=1, max PAGE_SIZE per read)");
 int hw_raw_get(char *buf, const struct kernel_param *kp)
 {
 	u64 now = ktime_get_boottime_ns();

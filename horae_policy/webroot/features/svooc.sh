@@ -27,25 +27,61 @@ svooc_boot_conf_args() {
     SVOOC_BOOT_ARGS="cfg_tz_map=${TZ_MAP:-$SVOOC_TZ_MAP_DEFAULT} fas_ap_guard_delta=${FAS_AP_GUARD_DELTA:-$SVOOC_FAS_AP_GUARD_DELTA_DEFAULT} fas_ap_guard_abs=${FAS_AP_GUARD_ABS:-$SVOOC_FAS_AP_GUARD_ABS_DEFAULT} fas_ap_guard_slope=${FAS_AP_GUARD_SLOPE:-$SVOOC_FAS_AP_GUARD_SLOPE_DEFAULT} fas_cold_delta=${FAS_COLD_DELTA:-$SVOOC_FAS_COLD_DELTA_DEFAULT} fas_spoof_target_d10=${FAS_SPOOF_TARGET:-$SVOOC_FAS_SPOOF_TARGET_DEFAULT} fas_win_gap_s=${FAS_WIN_GAP_S:-$SVOOC_FAS_WIN_GAP_S_DEFAULT} fas_log_en=${FAS_LOG_EN:-$SVOOC_FAS_LOG_EN_DEFAULT}"
 }
 
+# 把 insmod 失败翻译成可操作的原因（区分 CRC / 未知符号 / 保护符号 / vermagic / 页大小）
+svooc_classify_insmod_err() {
+    _cand_p="$1"
+    _stderr="$2"
+    SVOOC_LAST_ERR=""
+    _dm=$(dmesg 2>/dev/null | grep -i "svooc_tune" | tail -n 8)
+    case "$_dm" in
+        *"disagrees about version of symbol module_layout"*)
+            SVOOC_LAST_ERR="module_layout CRC 不符（内核代际/KMI 档选错，本机=$(uname -r)）" ;;
+        *"Protected symbol:"*|*"Unknown symbol"*)
+            _unk=$(printf '%s' "$_dm" | sed -n 's/.*Unknown symbol \([^ ]*\).*/\1/p' | sort -u | tr '\n' ' ')
+            _prot=$(printf '%s' "$_dm" | sed -n 's/.*Protected symbol: \([^ ]*\).*/\1/p' | sort -u | tr '\n' ' ')
+            SVOOC_LAST_ERR="非 KMI 符号不可用（未导出: ${_unk:-无} / 受保护: ${_prot:-无}），需改源码而非换档" ;;
+        *"version magic"*)
+            SVOOC_LAST_ERR="vermagic 不匹配（ko=$(grep -a -o -m1 'vermagic=[^ ]*' "$_cand_p" 2>/dev/null | head -n 1) / 本机=$(uname -r)）" ;;
+        *"disagrees about version of symbol"*)
+            SVOOC_LAST_ERR="符号 CRC 不符（页大小或内核树不匹配），见 dmesg" ;;
+    esac
+    if [ -z "$SVOOC_LAST_ERR" ]; then
+        case "$_stderr" in
+            *"Exec format error"*|*"invalid module format"*) SVOOC_LAST_ERR="镜像格式不符（常见于 4K/16K 页大小选错）" ;;
+            *"Permission denied"*) SVOOC_LAST_ERR="内核拒绝加载（保护符号/签名/权限）" ;;
+            *"File exists"*) SVOOC_LAST_ERR="模块已处于加载状态" ;;
+            "") SVOOC_LAST_ERR="未知失败（insmod 无输出，请查 dmesg）" ;;
+            *) SVOOC_LAST_ERR=$(printf '%s' "$_stderr" | tr '\n' ' ' | cut -c1-120) ;;
+        esac
+    fi
+}
+
 svooc_try_one() {
     _cand="$1"
     [ -f "$_cand" ] || return 1
-    _key="${_KFULL}|${_cand}"
-    if [ -f "$_BAD_FILE" ] && grep -qxF "$_key" "$_BAD_FILE" 2>/dev/null; then
-        return 1
+    # ko_good / ko_bad 绑定 sha256：同名文件被替换后不会误用旧缓存
+    _sha=$(sha256sum "$_cand" 2>/dev/null | awk '{print $1}')
+    [ -n "$_sha" ] || _sha="nosha"
+    _key="${_KFULL}|${_cand}|${_sha}"
+    if [ -f "$_BAD_FILE" ]; then
+        if grep -qxF "$_key" "$_BAD_FILE" 2>/dev/null || grep -qxF "${_KFULL}|${_cand}" "$_BAD_FILE" 2>/dev/null; then
+            return 1
+        fi
     fi
     printf '%s\n' "$_key" > "$_TRY_FILE" 2>/dev/null
     sync 2>/dev/null || true
     # 加载时一次性传参：配置参数作为 insmod argv，模块 init 解析一次。
     # 用未加引号的 $SVOOC_BOOT_ARGS 展开为多个 argv（各值已做白名单校验，无空格/特殊字符）。
     # shellcheck disable=SC2086
-    "$SVOOC_INSMOD_BIN" "$_cand" $SVOOC_BOOT_ARGS 2>/dev/null
+    _err=$("$SVOOC_INSMOD_BIN" "$_cand" $SVOOC_BOOT_ARGS 2>&1)
     _rc=$?
     rm -f "$_TRY_FILE" 2>/dev/null
     if [ "$_rc" -eq 0 ]; then
         printf '%s\n' "$_key" > "$_GOOD_FILE" 2>/dev/null
+        SVOOC_LAST_ERR=""
         return 0
     fi
+    svooc_classify_insmod_err "$_cand" "$_err"
     return 1
 }
 
@@ -96,35 +132,21 @@ svooc_insmod_auto() {
         _good_line=$(head -n 1 "$_GOOD_FILE" 2>/dev/null | tr -d '\r\n')
         case "$_good_line" in
             "${_KFULL}|"*)
-                _good_ko="${_good_line#*|}"
+                _good_ko=$(printf '%s' "${_good_line#*|}" | cut -d'|' -f1)
                 svooc_try_one "$_good_ko" && return 0
                 ;;
         esac
     fi
 
-    # 2. 天玑平台优先尝试对应 -mtk 变体，减少跨平台探测
-    _PLAT=$(getprop ro.board.platform 2>/dev/null | tr -d '\r\n ')
-    _HW=$(getprop ro.hardware 2>/dev/null | tr -d '\r\n ')
-    _MTK_FIRST=""
-    case "${_PLAT}|${_HW}" in
-        mt*|MT*|*"|mt"*|*"|MT"*)
-            if [ -n "${_KTAG:-}" ] && [ -f "$MODDIR/tools/ko/${_KTAG}-mtk/svooc_tune.ko" ]; then
-                _MTK_FIRST="$MODDIR/tools/ko/${_KTAG}-mtk/svooc_tune.ko"
-                svooc_try_one "$_MTK_FIRST" && return 0
-            fi
-            ;;
-    esac
-
-    # 3. 尝试首选默认 .ko
+    # 2. 尝试首选默认 .ko
     svooc_try_one "$SVOOC_KO" && return 0
 
-    # 4. 按相同内核大版本与页大小遍历其余变体（当前为 -mtk / -qcom；自动跳过已拉黑项）
+    # 3. 按相同内核大版本与页大小遍历其余变体（如 -kmi1 / -kmi3；自动跳过已拉黑项）
     if [ -n "$_KVER" ] && [ -d "$MODDIR/tools/ko" ]; then
         if [ "$_PSZ" = "16384" ]; then
             for _cand in "$MODDIR/tools/ko/${_KVER}-16k"-*/svooc_tune.ko; do
                 [ -f "$_cand" ] || continue
                 [ "$_cand" = "$SVOOC_KO" ] && continue
-                [ "$_cand" = "$_MTK_FIRST" ] && continue
                 svooc_try_one "$_cand" && return 0
             done
         else
@@ -134,7 +156,6 @@ svooc_insmod_auto() {
                     */"${_KVER}-16k"/svooc_tune.ko|*/"${_KVER}-16k"-*/svooc_tune.ko) continue ;;
                 esac
                 [ "$_cand" = "$SVOOC_KO" ] && continue
-                [ "$_cand" = "$_MTK_FIRST" ] && continue
                 svooc_try_one "$_cand" && return 0
             done
         fi
@@ -325,7 +346,7 @@ EOF
         [ -n "$_EX_UFCS" ] && CFG_UFCS_CURVE="$_EX_UFCS"
     fi
     if [ ! -d "$SVOOC_PARAM" ]; then
-        svooc_insmod_auto || { echo "ERR: insmod svooc_tune.ko failed (kernel mismatch)"; exit 1; }
+        svooc_insmod_auto || { echo "ERR: svooc_tune.ko 加载失败 -> ${SVOOC_LAST_ERR:-未知原因}"; exit 1; }
     fi
     # HIDE_PROBE_MODE: 强制 FAS，忽略 conf 里可能残留的探进模式(0)
     [ "${HIDE_PROBE_MODE:-1}" = "1" ] && CTRL_MODE=1
@@ -359,7 +380,7 @@ EOF
     svooc_sync_proto_votables "$ENABLE" "${PROTO_MODE:-0}"
     echo "OK: svooc_tune reloaded (enable=$ENABLE mode=${CTRL_MODE:-1} target=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} cool=${COOL_HYST:-10} stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-700})"
     echo "NOTE: TZ_MAP/FAS/FAS_LOG_EN 为加载时配置，修改后需重启设备（重新 insmod）才生效。"
-    echo "NOTE: FAS 日志导出需 FAS_LOG_EN=1；点 WebUI 一键诊断会自动触发落盘到 fas_capture.log（手动等价: echo 2 > /sys/module/svooc_tune/parameters/reload）。"
+    echo "NOTE: FAS 日志需 FAS_LOG_EN=1；手动查看: cat /sys/module/svooc_tune/parameters/fas_log（只读参数，无需落盘）。"
 }
 
 svooc_sync_proto_votables() {

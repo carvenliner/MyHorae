@@ -1,3 +1,14 @@
+## v3.7.3
+
+- **修复 `svooc_tune.ko` 在零售内核上无法加载（`insmod` EPERM）**
+  - 根因：FAS 落盘用 `filp_open` / `kernel_write` 直写 `/data/adb/horae_policy/fas_capture.log`。零售 ColorOS 6.6.118 上前者未导出（`Unknown symbol`，`-ENOENT`），后者是 Android 15 GKI 保护符号（`Protected symbol`，`-EACCES`）
+  - 改为只读模块参数 `fas_log`：环形缓冲经 sysfs 读取（单次最多 `PAGE_SIZE`，取最新尾部），彻底移除 VFS 依赖与两行 `MODULE_IMPORT_NS`
+  - `reload=2` 保留兼容位但返回 `-EOPNOTSUPP` 并提示改读 `fas_log`；`diag_collect.sh` 改为读参数节点，旧内核回退读 `fas_capture.log`
+- **档位矩阵按 ABI 去重**：`6.12-mtk` / `6.12-16k-mtk` 与 `6.12` / `6.12-16k` 的 `__versions` CRC 表逐字节相同，删除；加载器移除 `_MTK_FIRST` 死代码
+- **恢复 Android 16 KMI 兜底**：`6.12-kmi1` / `kmi3` × 4K/16K 四档（v3.7.2 误删，会让 A16 不同 KMI 冻结日的机器直接加载失败）
+- **构建期门禁**：`.modinfo` 出现 VFS 内部命名空间直接失败；`nm -u` 每个未定义符号必须命中该 KMI 的 `Module.symvers`；发布模式 `KBUILD_MODPOST_WARN=0`；打包前 `tests/ko_abi_dedupe.py` 按 ABI 去重
+- **加载器诊断**：区分 `module_layout` CRC / 未知符号 / 保护符号 / vermagic / 页大小，不再统一报 `kernel mismatch`；`ko_good` / `ko_bad` 键绑定 `sha256`，模块升级替换同名 ko 后不会误用旧缓存
+
 ## v3.7.1
 
 - **跨机型化重构：功率决策层不再依赖任何本机实测绝对量（PKB110 之外的机型同样可用）**：

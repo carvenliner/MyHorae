@@ -484,26 +484,31 @@ sec "8. KERNEL DMESG, PSTORE & MODULE LOGS"
 } >> "$BODY_TMP"
 
 # ------------------------------------------------------------
-# 8b. FAS 内存日志快照（由 reload=2 触发落盘；无任何常驻节点/进程）
+# 8b. FAS 内存日志快照（只读模块参数，无 VFS、无落盘、无常驻进程）
 # ------------------------------------------------------------
 sec "8b. FAS IN-MEMORY LOG SNAPSHOT"
 {
+    _fasnode="/sys/module/svooc_tune/parameters/fas_log"
     _faslog="/data/adb/horae_policy/fas_capture.log"
-    _reload="/sys/module/svooc_tune/parameters/reload"
-    # 导出前自动触发一次落盘：把内核内存环形缓冲写进 fas_capture.log。
-    # 仅当 ko 已加载、reload 可写时执行；FAS_LOG_EN=0 时内核返回 -EIO（无副作用、不建文件）。
-    if [ -w "$_reload" ]; then
-        echo 2 > "$_reload" 2>/dev/null
-        echo "  auto-dump triggered: echo 2 > $_reload"
-        sleep 0.2 2>/dev/null || true
-    else
-        echo "  (reload node not writable — module not loaded or FAS_LOG_EN=0, skip auto-dump)"
-    fi
-    if [ -r "$_faslog" ]; then
-        echo "--- $_faslog (tail 300, mtime=$(stat -c '%y' "$_faslog" 2>/dev/null || stat -f '%Sm' "$_faslog" 2>/dev/null || echo unknown)) ---"
+
+    if [ -r "$_fasnode" ]; then
+        # 新版内核：日志通过只读参数暴露，单次最多 PAGE_SIZE（取最新尾部）
+        echo "--- $_fasnode ---"
+        _snap=$(cat "$_fasnode" 2>/dev/null)
+        if [ -n "$_snap" ]; then
+            printf '%s\n' "$_snap"
+        else
+            echo "<empty — set FAS_LOG_EN=1 in svooc_tune.conf then reload to record>"
+        fi
+        echo ""
+        echo "  note: 参数单次最多返回 $(( $(getconf PAGESIZE 2>/dev/null || echo 4096) - 1 )) 字节（尾部）"
+        echo "        需要完整时间线请用: sh /data/adb/horae_policy/fas_sample.sh 300"
+    elif [ -r "$_faslog" ]; then
+        # 旧版内核（v3.7.2 及以前）：曾用 reload=2 落盘
+        echo "--- $_faslog (legacy, tail 300) ---"
         tail -n 300 "$_faslog" 2>/dev/null || echo "<unreadable>"
     else
-        echo "<no fas_capture.log — enable FAS_LOG_EN=1 then re-run diag (module needs reload after conf change)>"
+        echo "<no fas_log node — module not loaded, or kernel too old (needs Horae >= v3.7.3-fixko)>"
     fi
 } >> "$BODY_TMP"
 

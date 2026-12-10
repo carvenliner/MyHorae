@@ -31,23 +31,28 @@
 
 ## 2. 跨内核编译矩阵与 ABI 要点
 
-CI（`.github/workflows/build.yml`）目前覆盖 **9 套** ARM64 GKI 目标，全部使用 OnePlusOSS 官方内核源码编译（仅适配 OnePlus 机型），产物全部打包至 `horae_policy/tools/ko/<tag>/svooc_tune.ko`：
+CI（`.github/workflows/build.yml`）目前覆盖 **10 套** ARM64 GKI 目标，产物全部打包至 `horae_policy/tools/ko/<tag>/svooc_tune.ko`：
 
 | Tag 目录 | 内核版本 | 源码来源 | 页大小 | 关键构建选项与说明 |
 |---|---|---|---|---|
 | `5.15` | Android 13 GKI 5.15 | OnePlusOSS (`sm8550`) | 4K | 不加 `CONFIG_DEBUG_INFO_BTF_MODULES` |
 | `6.1` | Android 14 GKI 6.1 | OnePlusOSS (`sm8650`) | 4K | `-DCONFIG_DEBUG_INFO_BTF_MODULES=1` |
-| `6.6` / `6.6-16k` | Android 15 GKI 6.6 | OnePlusOSS (`mt6991` Ace 5 Ultra，MTK) | 4K / 16K | 16K 开启 `ARM64_16K_PAGES` |
-| `6.6-qcom` | Android 15 GKI 6.6 | OnePlusOSS (`sm8750` 一加 13/13T/Ace 5 Pro，高通) | 4K | 高通 6.6 独立编译，与 MTK 6.6 共用 `android15-6.6` KMI 符号表 |
+| `6.6` / `6.6-16k` | Android 15 GKI 6.6 | OnePlusOSS (`mt6991` Ace 5 Ultra) | 4K / 16K | 16K 开启 `ARM64_16K_PAGES`；同 KMI 下 MTK/高通零售机通用 |
 | `6.12` / `6.12-16k` | Android 16 GKI 6.12 | OnePlusOSS (`sm8850` OnePlus 15) | 4K / 16K | 开启 `CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y` |
-| `6.12-mtk` / `6.12-16k-mtk` | Android 16 GKI 6.12 | OnePlusOSS (`mt6993` Ace 6 Ultra) | 4K / 16K | 开启 `CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y` |
+| `6.12-kmi1` / `6.12-16k-kmi1` | Android 16 GKI 6.12（KMI `2025-09`） | AOSP `kernel/common` | 4K / 16K | A16 早期冻结日兜底 |
+| `6.12-kmi3` / `6.12-16k-kmi3` | Android 16 GKI 6.12（KMI `2026-09`） | AOSP `kernel/common` | 4K / 16K | A16 较新冻结日兜底 |
 
-> 当前仅适配 OnePlus 机型：全部 9 套 `.ko` 均由 OnePlusOSS 官方内核源码编译，不再包含 AOSP GKI 兜底变体（`6.12-kmi*` / `6.12-16k-kmi*`）。AOSP 条目以 YAML 注释保留在矩阵末尾，如需覆盖其他 KMI 代际可取消注释。
+> **档位划分依据是「KMI 代际 × 页大小」，不是 SoC 厂商。** 同一 KMI 下 MTK 与高通的 `__versions` CRC 表完全一致（`6.12-mtk` 曾实测与 `6.12` 逐字节相同），故 `-mtk` / `-qcom` 变体已按 ABI 去重删除。跨平台差异（热区名、`batt_spec_curr`、voocphy/cgcl/puc2 拓扑）全部在运行时探测，不进编译期分支。
+
+**构建期两道门禁**（任一失败即终止打包）：
+1. `.modinfo` 中出现 VFS 内部命名空间（`import_ns=*VFS*`）→ 直接失败，防止内核态文件读写再次混入；
+2. `nm -u` 的每个未定义符号必须命中该 KMI 的 `Module.symvers`，未命中即失败；
+3. 打包前 `tests/ko_abi_dedupe.py` 解析各档 `__versions`，CRC 表重复则失败，强制合并冗余档。
 
 ### 关键构建原理
 1. **KMI 符号 CRC (`vmlinux.symvers`)**：CI 自动从 `ci.android.com` 拉取对应分支最新 `vmlinux.symvers` 放入 `$KOUT/Module.symvers`，确保 `insmod` 时 `module_layout` 与各导出符号 CRC 与官方 GKI 内核匹配。
 2. **OnePlusOSS 断链 Kconfig 清理**：部分厂商开源内核仓库引用了闭源 out-of-tree `Kconfig`，CI 通过 Python 预处理注释缺失的 `source` 行后再执行 `gki_defconfig` + `modules_prepare`。
-3. **编译警告策略**：C 编译阶段在 6.6/6.12 Clang 下遵循零警告约束（`-Wunused-function` / `-Wtautological-bitwise-compare` 等在 `-Werror` 下直接失败）；`modpost` 阶段因部分 GKI 分支缺少完整 `vmlinux.symvers`，当前显式保留 `KBUILD_MODPOST_WARN=1` 允许未解析符号警告继续打包。
+3. **编译警告策略**：C 编译阶段在 6.6/6.12 Clang 下遵循零警告约束（`-Wunused-function` / `-Wtautological-bitwise-compare` 等在 `-Werror` 下直接失败）；`modpost` 阶段发布模式使用 `KBUILD_MODPOST_WARN=0`，任何非 KMI 符号在编译期即中断；`build_only` 调试模式才放宽为 `1`。
 
 ---
 

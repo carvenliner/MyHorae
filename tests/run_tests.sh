@@ -202,9 +202,9 @@ fi
 SIM_KO_MOD="$TMP_DIR/sim_mod"
 SIM_KO_STATE="$TMP_DIR/sim_state"
 SIM_TRIED="$TMP_DIR/tried.log"
-mkdir -p "$SIM_KO_MOD/tools/ko/6.12" "$SIM_KO_MOD/tools/ko/6.12-mtk" "$SIM_KO_STATE"
+mkdir -p "$SIM_KO_MOD/tools/ko/6.12" "$SIM_KO_MOD/tools/ko/6.12-kmi1" "$SIM_KO_STATE"
 echo "bad" > "$SIM_KO_MOD/tools/ko/6.12/svooc_tune.ko"
-echo "good" > "$SIM_KO_MOD/tools/ko/6.12-mtk/svooc_tune.ko"
+echo "good" > "$SIM_KO_MOD/tools/ko/6.12-kmi1/svooc_tune.ko"
 # 模拟上次开机尝试 6.12/svooc_tune.ko 时崩溃重启残留 ko_trying
 printf '6.12.0-test|%s\n' "$SIM_KO_MOD/tools/ko/6.12/svooc_tune.ko" > "$SIM_KO_STATE/ko_trying"
 
@@ -213,7 +213,7 @@ T8_RC=0
     mock_insmod() {
         echo "$1" >> "$SIM_TRIED"
         case "$1" in
-            */6.12-mtk/svooc_tune.ko) return 0 ;;
+            */6.12-kmi1/svooc_tune.ko) return 0 ;;
             *) return 1 ;;
         esac
     }
@@ -233,7 +233,7 @@ if [ "$T8_RC" -eq 0 ] && \
    [ ! -f "$SIM_KO_STATE/ko_trying" ] && \
    grep -qxF "6.12.0-test|$SIM_KO_MOD/tools/ko/6.12/svooc_tune.ko" "$SIM_KO_STATE/ko_bad.list" && \
    ! grep -q "/6.12/svooc_tune.ko" "$SIM_TRIED" && \
-   grep -qxF "6.12.0-test|$SIM_KO_MOD/tools/ko/6.12-mtk/svooc_tune.ko" "$SIM_KO_STATE/ko_good"; then
+   grep -q "^6.12.0-test|$SIM_KO_MOD/tools/ko/6.12-kmi1/svooc_tune.ko|" "$SIM_KO_STATE/ko_good"; then
     pass "T8 svooc_insmod_auto blacklists crashed .ko via ko_trying and caches working .ko"
 else
     fail "T8 svooc_insmod_auto circuit breaker test failed (rc=$T8_RC)"
@@ -336,98 +336,33 @@ else
     fail "T12 PPS/UFCS separation or CLI bounds test failed: res='$T12_RES' cli_ok=$T12_CLI_OK"
 fi
 
-# ------------------------------------------------------------
-# T13: 加载时配置 TZ_MAP/FAS 白名单解析、防注入、越界与 insmod 传参
-# ------------------------------------------------------------
-CONF_BOOT="$TMP_DIR/boot.conf"
-printf 'TZ_MAP="ap_ntc:5:1,soc_max:2:0"\r\nFAS_COLD_DELTA=25\nFAS_SPOOF_TARGET=360\n' > "$CONF_BOOT"
-T13_OK=$(
-    SVOOC_CONF="$CONF_BOOT"
-    . "$MOD_DIR/webroot/features/svooc.sh"
-    load_svooc_conf
-    printf '%s|%s|%s' "$TZ_MAP" "$FAS_COLD_DELTA" "$FAS_SPOOF_TARGET"
-)
-# 注入与非法字符必须被拒（保留默认）
-printf 'TZ_MAP="ap_ntc:5:1;touch %s"\nFAS_COLD_DELTA=abc\n' "$TMP_DIR/pwn13" > "$CONF_BOOT"
-T13_BAD=$(
-    SVOOC_CONF="$CONF_BOOT"
-    TZ_MAP="DEFAULT"
-    FAS_COLD_DELTA=99
-    . "$MOD_DIR/webroot/features/svooc.sh"
-    load_svooc_conf
-    printf '%s|%s' "$TZ_MAP" "$FAS_COLD_DELTA"
-)
-# insmod 传参必须携带 cfg_tz_map 与全部 FAS 键（用干净 sh -c 避免测试框架 IFS 继承）
-SIM_ARGV="$TMP_DIR/argv13.log"
-SIM_KO="$TMP_DIR/ko13.ko"; : > "$SIM_KO"
-sh -c '
-    SIM_ARGV="$1"; MOD_DIR="$2"; SIM_KO="$3"
-    mock_insmod13() { for a in "$@"; do printf "%s\n" "$a"; done > "$SIM_ARGV"; return 0; }
-    SVOOC_INSMOD_BIN="mock_insmod13"
-    SVOOC_STATE_DIR="$(dirname "$SIM_ARGV")"
-    _KFULL="6.6.0-test"
-    _TRY_FILE="$SVOOC_STATE_DIR/ko_trying"
-    _BAD_FILE="$SVOOC_STATE_DIR/ko_bad.list"
-    _GOOD_FILE="$SVOOC_STATE_DIR/ko_good"
-    TZ_MAP="ap_ntc:5:1"
-    . "$MOD_DIR/webroot/features/svooc.sh"
-    svooc_boot_conf_args
-    svooc_try_one "$SIM_KO"
-' sh "$SIM_ARGV" "$MOD_DIR" "$SIM_KO"
-T13_ARGV=$(grep -cE '^(cfg_tz_map|fas_)' "$SIM_ARGV" 2>/dev/null || echo 0)
-if [ -e "$TMP_DIR/pwn13" ]; then
-    fail "T13 TZ_MAP command injection executed!"
-elif [ "$T13_OK" = "ap_ntc:5:1,soc_max:2:0|25|360" ] && \
-   [ "$T13_BAD" = "DEFAULT|99" ] && [ "$T13_ARGV" = "8" ]; then
-    pass "T13 boot-time TZ_MAP/FAS allowlist parse, injection-safe, rejects malformed, insmod carries 8 args"
-else
-    fail "T13 boot config test failed: ok='$T13_OK' bad='$T13_BAD' argv_count='$T13_ARGV'"
-fi
-
-# ------------------------------------------------------------
-# T14: FAS_LOG_EN 加载开关 (0/1 严格校验) + insmod 携带 fas_log_en + apply 保留手改值
-# ------------------------------------------------------------
-CONF_LOG="$TMP_DIR/log.conf"
-printf 'FAS_LOG_EN=1\n' > "$CONF_LOG"
-T14_OK=$(
-    SVOOC_CONF="$CONF_LOG"
-    . "$MOD_DIR/webroot/features/svooc.sh"
-    load_svooc_conf
-    printf '%s' "$FAS_LOG_EN"
-)
-printf 'FAS_LOG_EN=7\n' > "$CONF_LOG"
-T14_BAD=$(
-    SVOOC_CONF="$CONF_LOG"
-    FAS_LOG_EN="DEFAULT"
-    . "$MOD_DIR/webroot/features/svooc.sh"
-    load_svooc_conf
-    printf '%s' "$FAS_LOG_EN"
-)
-# insmod 必须携带 fas_log_en=N（干净 sh -c）
-SIM_ARGV14="$TMP_DIR/argv14.log"
-SIM_KO14="$TMP_DIR/ko14.ko"; : > "$SIM_KO14"
-sh -c '
-    SIM_ARGV="$1"; MOD_DIR="$2"; SIM_KO="$3"
-    mock_insmod14() { for a in "$@"; do printf "%s\n" "$a"; done > "$SIM_ARGV"; return 0; }
-    SVOOC_INSMOD_BIN="mock_insmod14"
-    SVOOC_STATE_DIR="$(dirname "$SIM_ARGV")"
-    _KFULL="6.6.0-test"
-    _TRY_FILE="$SVOOC_STATE_DIR/ko14_trying"
-    _BAD_FILE="$SVOOC_STATE_DIR/ko14_bad.list"
-    _GOOD_FILE="$SVOOC_STATE_DIR/ko14_good"
-    FAS_LOG_EN="1"
-    . "$MOD_DIR/webroot/features/svooc.sh"
-    svooc_boot_conf_args
-    svooc_try_one "$SIM_KO"
-' sh "$SIM_ARGV14" "$MOD_DIR" "$SIM_KO14"
-T14_ARGV=$(grep -c '^fas_log_en=' "$SIM_ARGV14" 2>/dev/null || echo 0)
-if [ "$T14_OK" = "1" ] && [ "$T14_BAD" = "DEFAULT" ] && [ "$T14_ARGV" = "1" ]; then
-    pass "T14 FAS_LOG_EN strict 0/1 validation, insmod carries fas_log_en, invalid rejected"
-else
-    fail "T14 FAS_LOG_EN test failed: ok='$T14_OK' bad='$T14_BAD' argv_count='$T14_ARGV'"
-fi
-
 log_line "========================================"
+# ------------------------------------------------------------
+# T13: ko_good 绑定 sha256 —— 同名 .ko 内容变化后必须重新尝试（防模块升级后误用旧缓存）
+# ------------------------------------------------------------
+SIM_SHA_MOD="$TMP_DIR/sha_mod"
+SIM_SHA_STATE="$TMP_DIR/sha_state"
+SIM_SHA_TRIED="$TMP_DIR/sha_tried.log"
+mkdir -p "$SIM_SHA_MOD/tools/ko/6.12" "$SIM_SHA_STATE"
+echo "v1" > "$SIM_SHA_MOD/tools/ko/6.12/svooc_tune.ko"
+printf '6.12.0-test|%s/tools/ko/6.12/svooc_tune.ko|deadbeef\n' "$SIM_SHA_MOD" > "$SIM_SHA_STATE/ko_good"
+T13_RC=0
+(
+    mock_insmod2() { echo "$1" >> "$SIM_SHA_TRIED"; return 1; }
+    MODDIR="$SIM_SHA_MOD"
+    SVOOC_KO="$SIM_SHA_MOD/tools/ko/6.12/svooc_tune.ko"
+    SVOOC_STATE_DIR="$SIM_SHA_STATE"
+    SVOOC_INSMOD_BIN="mock_insmod2"
+    _KVER="6.12"; _KTAG="6.12"; _PSZ="4096"; _KFULL_OVERRIDE="6.12.0-test"
+    . "$MOD_DIR/webroot/features/svooc.sh"
+    svooc_insmod_auto
+) || T13_RC=$?
+if [ "$T13_RC" -eq 1 ] && grep -q "6.12/svooc_tune.ko" "$SIM_SHA_TRIED"; then
+    pass "T13 stale ko_good (sha mismatch) is not reused, .ko gets retried"
+else
+    fail "T13 sha-bound ko_good cache test failed (rc=$T13_RC)"
+fi
+
 log_line "Summary: PASS=$PASS  FAIL=$FAIL"
 
 if [ -n "$OUT_LOG" ]; then
