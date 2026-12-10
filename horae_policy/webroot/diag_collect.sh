@@ -2,8 +2,8 @@
 # ============================================================
 # MyHorae 真机自动诊断测试与日志提取工具
 # 用法: sh /data/adb/modules/horae_policy/webroot/diag_collect.sh [输出路径.log]
-# 说明: 以只读检测为主，不修改任何系统/用户配置；唯一副作用是触发一次 FAS 内存日志
-#       落盘 (echo 2 > reload)，仅写 /data/adb/horae_policy/fas_capture.log。最终汇总为单个 .log。
+# 说明: 全程只读检测，不修改任何系统/用户配置；FAS 内存日志直接读取只读模块参数
+#       /sys/module/svooc_tune/parameters/fas_log（旧版内核回退读 fas_capture.log），汇总为单个 .log 并打包。
 # ============================================================
 
 SCRIPT_DIR="${0%/*}"
@@ -501,8 +501,8 @@ sec "8b. FAS IN-MEMORY LOG SNAPSHOT"
             echo "<empty — set FAS_LOG_EN=1 in svooc_tune.conf then reload to record>"
         fi
         echo ""
-        echo "  note: 参数单次最多返回 $(( $(getconf PAGESIZE 2>/dev/null || echo 4096) - 1 )) 字节（尾部）"
-        echo "        需要完整时间线请用: sh /data/adb/horae_policy/fas_sample.sh 300"
+        echo "  note: 参数单次最多返回 $(( $(getconf PAGESIZE 2>/dev/null || echo 4096) - 1 )) 字节（最新尾部整行）"
+        echo "        手动查看最新记录: cat /sys/module/svooc_tune/parameters/fas_log"
     elif [ -r "$_faslog" ]; then
         # 旧版内核（v3.7.2 及以前）：曾用 reload=2 落盘
         echo "--- $_faslog (legacy, tail 300) ---"
@@ -526,30 +526,60 @@ sec "8b. FAS IN-MEMORY LOG SNAPSHOT"
 } > "$OUT_LOG"
 rm -f "$BODY_TMP" 2>/dev/null
 
+# 确保导出日志对用户态文件管理器可读
+chmod 0644 "$OUT_LOG" 2>/dev/null || true
+
 # ------------------------------------------------------------
 # 打包为压缩包，放到用户可访问目录（与 .log 同目录），便于直接取出
 # ------------------------------------------------------------
 ARCHIVE=""
 _OUT_DIR=$(dirname "$OUT_LOG" 2>/dev/null || echo ".")
 _OUT_BASE=$(basename "$OUT_LOG" 2>/dev/null || echo "diag.log")
-# 优先：系统 zip（Android toybox 或用户安装）；cd 到目录用相对名，避免压缩包内嵌绝对路径
+_OUT_STEM="${_OUT_BASE%.log}"
+# 优先：系统 zip；cd 到输出目录并使用相对目标名，避免绝对路径或相对参数失效
 if command -v zip >/dev/null 2>&1; then
     _cand="${OUT_LOG%.log}.zip"
-    ( cd "$_OUT_DIR" 2>/dev/null && zip -q -j "$_cand" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
+    ( cd "$_OUT_DIR" 2>/dev/null && zip -q -j "${_OUT_STEM}.zip" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
 fi
-# 兜底 1：busybox zip
+# 兜底 1：busybox zip / busybox tar -czf（Magisk / KSU 自带 busybox 通常含 tar+gzip）
 if [ -z "$ARCHIVE" ]; then
-    for _bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox "$(command -v busybox 2>/dev/null)"; do
-        [ -x "$_bb" ] || continue
+    for _bb in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox "$(command -v busybox 2>/dev/null)"; do
+        [ -n "$_bb" ] && [ -x "$_bb" ] || continue
         _cand="${OUT_LOG%.log}.zip"
-        ( cd "$_OUT_DIR" 2>/dev/null && "$_bb" zip -q -j "$_cand" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand" && break
+        if ( cd "$_OUT_DIR" 2>/dev/null && "$_bb" zip -q -j "${_OUT_STEM}.zip" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ]; then
+            ARCHIVE="$_cand"; break
+        fi
+        rm -f "$_cand" 2>/dev/null
+        _cand="${OUT_LOG%.log}.tar.gz"
+        if ( cd "$_OUT_DIR" 2>/dev/null && "$_bb" tar -czf "${_OUT_STEM}.tar.gz" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ]; then
+            ARCHIVE="$_cand"; break
+        fi
+        rm -f "$_cand" 2>/dev/null
     done
 fi
-# 兜底 2：tar.gz（用户目录放 .tar.gz，同样便于取出）
+# 兜底 2：系统 tar -czf
 if [ -z "$ARCHIVE" ] && command -v tar >/dev/null 2>&1; then
     _cand="${OUT_LOG%.log}.tar.gz"
-    ( cd "$_OUT_DIR" 2>/dev/null && tar -czf "$_cand" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
+    ( cd "$_OUT_DIR" 2>/dev/null && tar -czf "${_OUT_STEM}.tar.gz" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
+    [ -n "$ARCHIVE" ] || rm -f "$_cand" 2>/dev/null
 fi
+# 兜底 3：gzip / busybox gzip 单文件压缩（.log.gz）
+if [ -z "$ARCHIVE" ]; then
+    _cand="${OUT_LOG}.gz"
+    if command -v gzip >/dev/null 2>&1 && gzip -c "$OUT_LOG" > "$_cand" 2>/dev/null && [ -s "$_cand" ]; then
+        ARCHIVE="$_cand"
+    else
+        rm -f "$_cand" 2>/dev/null
+        for _bb in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox "$(command -v busybox 2>/dev/null)"; do
+            [ -n "$_bb" ] && [ -x "$_bb" ] || continue
+            if "$_bb" gzip -c "$OUT_LOG" > "$_cand" 2>/dev/null && [ -s "$_cand" ]; then
+                ARCHIVE="$_cand"; break
+            fi
+            rm -f "$_cand" 2>/dev/null
+        done
+    fi
+fi
+[ -n "$ARCHIVE" ] && chmod 0644 "$ARCHIVE" 2>/dev/null || true
 
 # 终端回显简洁摘要与日志路径
 echo "========================================"

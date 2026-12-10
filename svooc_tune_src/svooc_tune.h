@@ -49,7 +49,7 @@
 #define CPA_PROTO_UFCS 4
 #define MAX_TZ_RULES 16
 #define TZ_NAME_MAX  24
-/* FAS in-memory ring log: written in atomic context, dumped to file on reload=2. */
+/* FAS in-memory ring log: written in atomic context, read via fas_log module param. */
 #define FAS_LOG_CAP  65536
 #define FAS_LOG_LINE 512
 #define TZ_MAP_LEN   384
@@ -325,7 +325,7 @@ extern const struct kernel_param_ops hw_raw_ops;
 extern int fas_log_en;
 extern char fas_log_buf[FAS_LOG_CAP];
 extern size_t fas_log_len;
-extern spinlock_t fas_log_lock;
+extern raw_spinlock_t fas_log_lock;
 extern struct kprobe voocphy_kp;
 extern struct kretprobe cgcl_krp;
 extern struct kretprobe puc_krp;

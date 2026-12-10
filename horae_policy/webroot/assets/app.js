@@ -2050,20 +2050,25 @@ async function runDiagCollect() {
   if (btn) { btn.disabled = true; btn.textContent = '诊断采集中...'; }
   try {
     let out = '';
+    // 合并 stderr 到 stdout：diag_collect.sh 存在 FAIL 项时会 exit 1，
+    // 若子命令有 stderr 输出，chgKsuExec 的 stderr || stdout 会丢弃 stdout 中的导出路径与摘要。
     try {
-      out = await chgKsuExec(`sh "${CHG_CTL}" diag`);
+      out = await chgKsuExec(`sh "${CHG_CTL}" diag 2>&1`);
     } catch (e) {
       out = (e && e.message) ? e.message : String(e);
     }
     logOut(out || '诊断完成');
     const a = out.match(/压缩包已生成:\s*(.+)/);
     const m = out.match(/日志文件已生成:\s*(.+)/);
+    const fm = out.match(/FAIL=(\d+)/);
+    const failCnt = fm ? Number(fm[1]) : 0;
+    const failHint = failCnt > 0 ? `（含 ${failCnt} 项异常）` : '';
     const arc = a && a[1] ? a[1].trim() : '';
     const logf = m && m[1] ? m[1].trim() : '';
     if (arc && !arc.startsWith('<')) {
-      toast('诊断压缩包已导出: ' + arc, 5000);
+      toast('诊断压缩包已导出' + failHint + ': ' + arc, 5200);
     } else if (logf) {
-      toast('诊断日志已导出: ' + logf + '（压缩包打包失败）', 4600);
+      toast('诊断日志已导出' + failHint + ': ' + logf + '（压缩包打包失败）', 4800);
     } else {
       toast('诊断已执行，请查看下方输出', 3200);
     }

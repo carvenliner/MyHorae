@@ -26,7 +26,7 @@ void fas_log_str(const char *msg, int len)
 	if (tn <= 0)
 		return;
 
-	spin_lock_irqsave(&fas_log_lock, flags);
+	raw_spin_lock_irqsave(&fas_log_lock, flags);
 	pos = fas_log_len % FAS_LOG_CAP;
 	/* 时间戳与正文分两段写入，避免在 kprobe 上下文再开一份 512 字节栈缓冲 */
 	for (i = 0; i < tn; i++) {
@@ -38,7 +38,7 @@ void fas_log_str(const char *msg, int len)
 		pos = (pos + 1) % FAS_LOG_CAP;
 	}
 	fas_log_len += (size_t)(tn + len);
-	spin_unlock_irqrestore(&fas_log_lock, flags);
+	raw_spin_unlock_irqrestore(&fas_log_lock, flags);
 }
 
 /* Read the tail of the in-memory ring log through a plain module parameter.
@@ -53,6 +53,7 @@ int fas_log_get(char *buf, const struct kernel_param *kp)
 {
 	unsigned long flags;
 	size_t used, start, want;
+	bool head_cut = false;
 	int n = 0;
 
 	if (!READ_ONCE(fas_log_en))
@@ -61,10 +62,11 @@ int fas_log_get(char *buf, const struct kernel_param *kp)
 
 	want = PAGE_SIZE - 1;
 
-	spin_lock_irqsave(&fas_log_lock, flags);
+	raw_spin_lock_irqsave(&fas_log_lock, flags);
 	if (fas_log_len > FAS_LOG_CAP) {
 		used = FAS_LOG_CAP;
 		start = fas_log_len % FAS_LOG_CAP;
+		head_cut = true;
 	} else {
 		used = fas_log_len;
 		start = 0;
@@ -72,15 +74,27 @@ int fas_log_get(char *buf, const struct kernel_param *kp)
 	if (used > want) {
 		start = (start + (used - want)) % FAS_LOG_CAP;
 		used = want;
+		head_cut = true;
+	}
+	/* 发生绕环或截断时，跳过头部可能被腰斩的半行，保证首行完整 */
+	if (head_cut) {
+		while (used > 0) {
+			char c = fas_log_buf[start];
+
+			start = (start + 1) % FAS_LOG_CAP;
+			used--;
+			if (c == '\n')
+				break;
+		}
 	}
 	while (used > 0 && n < (int)want) {
 		buf[n++] = fas_log_buf[start];
 		start = (start + 1) % FAS_LOG_CAP;
 		used--;
 	}
-	spin_unlock_irqrestore(&fas_log_lock, flags);
+	raw_spin_unlock_irqrestore(&fas_log_lock, flags);
 
-	/* 丢掉可能被截断的最后半行，保证每行完整 */
+	/* 兜底丢掉末尾可能不完整的半行，保证首尾均按整行对齐 */
 	while (n > 0 && buf[n - 1] != '\n')
 		n--;
 	if (n == 0)

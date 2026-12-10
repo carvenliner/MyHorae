@@ -233,11 +233,11 @@ int fas_cold_delta = 20;        /* 冷区判定：目标温-电芯温 (0.1°C) *
 int fas_spoof_target_d10 = 350; /* 温区封顶伪造目标 (0.1°C, ×100→m°C) */
 int fas_win_gap_s = 30;         /* 温度窗口断档重置 (秒) */
 
-/* FAS 内存环形日志：原子上下文写入，reload=2 时落盘。默认关闭，零开销。 */
+/* FAS 内存环形日志：原子上下文写入，经只读模块参数 fas_log 导出。默认关闭，零开销。 */
 int fas_log_en;                 /* 0=不记录(无痕), 1=写入内存环形缓冲 */
 char fas_log_buf[FAS_LOG_CAP];
 size_t fas_log_len;
-spinlock_t fas_log_lock = __SPIN_LOCK_UNLOCKED(fas_log_lock);
+DEFINE_RAW_SPINLOCK(fas_log_lock);
 
 atomic_t g_fault_mask = ATOMIC_INIT(0);
 
