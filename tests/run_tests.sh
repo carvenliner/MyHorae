@@ -363,6 +363,35 @@ else
     fail "T13 sha-bound ko_good cache test failed (rc=$T13_RC)"
 fi
 
+log_line "========================================"
+# ------------------------------------------------------------
+# T14: KMI 符号表快照完整性 —— kmi/<ver>/Module.symvers 是 ko CRC 的唯一真源
+#      （见 AGENTS.md 0.3/0.4）。缺档、空表、module_layout 为 0 都必须在这里就暴露，
+#      而不是等到 CI 编出 __versions 全 0 的废件、装机后才报 version 不符。
+# ------------------------------------------------------------
+KMI_VER_LIST="5.15 6.1 6.6 6.6-16k 6.12 6.12-16k 6.12-kmi1 6.12-kmi3 6.12-16k-kmi1 6.12-16k-kmi3"
+KMI_BAD=""
+for v in $KMI_VER_LIST; do
+    f="$REPO_ROOT/kmi/$v/Module.symvers"
+    if [ ! -s "$f" ]; then
+        KMI_BAD="$KMI_BAD $v:missing"
+        continue
+    fi
+    n=$(awk -F'\t' 'NF>=2 && $1 !~ /^0x0+$/' "$f" | wc -l | tr -d ' ')
+    if [ "$n" -lt 30 ]; then
+        KMI_BAD="$KMI_BAD $v:too_few($n)"
+        continue
+    fi
+    if ! awk -F'\t' '$2=="module_layout" && $1 !~ /^0x0+$/ {ok=1} END{exit !ok}' "$f"; then
+        KMI_BAD="$KMI_BAD $v:module_layout_missing_or_zero"
+    fi
+done
+if [ -z "$KMI_BAD" ]; then
+    pass "T14 kmi/<ver>/Module.symvers complete for all 10 targets (module_layout CRC present & non-zero)"
+else
+    fail "T14 KMI symvers snapshot invalid:$KMI_BAD"
+fi
+
 log_line "Summary: PASS=$PASS  FAIL=$FAIL"
 
 if [ -n "$OUT_LOG" ]; then

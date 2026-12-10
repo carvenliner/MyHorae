@@ -116,28 +116,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld llvm bc bison flex libelf-dev libdw-dev libssl-dev cpio python3 curl dwarves
 
-      - name: Fetch kernel source & latest GKI vmlinux.symvers
+      - name: Fetch kernel source & load KMI symvers
         run: |
           mkdir -p kernel_tree
           git clone --depth=1 -b "${{ matrix.branch }}" "${{ matrix.repo }}" kernel_tree/repo
-          BID=$(curl -fsSL "https://ci.android.com/builds/branches/${{ matrix.ci_branch }}/status.json" | python3 -c "
-          import sys, json
-          ts = json.load(sys.stdin).get('targets', [])
-          print(next((t.get('last_known_good_build', '') for t in ts if t.get('name') == '${{ matrix.target }}'), ''))
-          ")
-          echo "Resolved ${{ matrix.ci_branch }} (${{ matrix.target }}) build_id=$BID"
-          if [ -n "$BID" ]; then
-            curl -fsSL "https://ci.android.com/builds/submitted/${BID}/${{ matrix.target }}/latest/raw/vmlinux.symvers" \
-              -o kernel_tree/Module.symvers || rm -f kernel_tree/Module.symvers
-            if [ -f kernel_tree/Module.symvers ] && grep -qi '<html' kernel_tree/Module.symvers; then
-              rm -f kernel_tree/Module.symvers
-            fi
+          # 符号 CRC 不再从 AOSP 在线拉取（ci.android.com 接口已失效，且失败时静默产出 CRC=0 废件）。
+          # 唯一真源为仓库内 kmi/<ver>/Module.symvers，由真机验证过的 .ko 反推生成。见 AGENTS.md 0.3。
+          SYMVERS="kmi/${{ matrix.ver }}/Module.symvers"
+          if [ ! -s "$SYMVERS" ]; then
+            echo "::error::缺少 $SYMVERS，无法为 ${{ matrix.ver }} 提供 KMI 符号 CRC；禁止无符号表继续构建"
+            exit 1
           fi
-          if [ ! -s kernel_tree/Module.symvers ]; then
-            echo "::warning::vmlinux.symvers unavailable for ${{ matrix.ver }}, building without KMI CRCs"
-          else
-            echo "Fetched $(wc -l < kernel_tree/Module.symvers) KMI symbols"
-          fi
+          echo "KMI symvers: $SYMVERS ($(wc -l < "$SYMVERS") symbols)"
+          grep -q '^0x[0-9a-f]*	module_layout	' "$SYMVERS" || {
+            echo "::error::$SYMVERS 缺少 module_layout，文件损坏"; exit 1; }
 
       - name: Prepare kernel headers & build svooc_tune.ko
         run: |
@@ -197,18 +189,14 @@ jobs:
             grep -q '^CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y$' "$KOUT/.config"
           fi
           make -C "$KSRC" O="$KOUT" ARCH=arm64 LLVM=1 modules_prepare
-          if [ -s kernel_tree/Module.symvers ]; then
-            cp -f kernel_tree/Module.symvers "$KOUT/Module.symvers"
-          fi
+          # modpost 的 CRC 全部来自仓库内 KMI 快照（AGENTS.md 0.3）
+          cp -f "kmi/${{ matrix.ver }}/Module.symvers" "$KOUT/Module.symvers"
           EXTRA_KCFLAGS=""
           if [ "${{ matrix.ver }}" != "5.15" ]; then
             EXTRA_KCFLAGS="-DCONFIG_DEBUG_INFO_BTF_MODULES=1"
           fi
-          # 发布模式必须严格：非 KMI 符号在编译期就失败，禁止带病打包
-          MODPOST_WARN=1
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.mode }}" = "build_and_release" ]; then
-            MODPOST_WARN=0
-          fi
+          # 全模式强制严格：任何未定义符号都在编译期失败，禁止带病打包（AGENTS.md 0.4）
+          MODPOST_WARN=0
           echo "KBUILD_MODPOST_WARN=$MODPOST_WARN (mode=${{ inputs.mode || 'tag' }})"
           make -C "$KOUT" M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KCFLAGS="$EXTRA_KCFLAGS" KBUILD_MODPOST_WARN=$MODPOST_WARN modules
           readelf -r svooc_tune_src/svooc_tune.ko | grep -A 5 "this_module" || true
@@ -226,12 +214,15 @@ jobs:
             echo "::error::[${{ matrix.ver }}] 依赖 VFS 内部命名空间，零售内核未导出，真机必报 Unknown/Protected symbol"
             exit 1
           fi
-          echo "=== 2. 未定义符号 vs KMI 导出白名单 ==="
-          if [ ! -s kernel_tree/Module.symvers ]; then
-            echo "::warning::缺少 Module.symvers，跳过白名单比对"
-            exit 0
+          echo "=== 2. __versions / CRC 有效性（缺符号表会编出静默废件，见 AGENTS.md 0.4）==="
+          SYMVERS="kmi/${{ matrix.ver }}/Module.symvers"
+          if [ ! -s "$SYMVERS" ]; then
+            echo "::error::[${{ matrix.ver }}] 缺少 $SYMVERS，无法校验 CRC"
+            exit 1
           fi
-          awk -F'\t' 'NF>=2 {print $2}' kernel_tree/Module.symvers | sort -u > /tmp/kmi_allow.txt
+          python3 scripts/kmi_symvers.py verify "$KO" "$SYMVERS"
+          echo "=== 3. 未定义符号 vs KMI 导出白名单 ==="
+          awk -F'\t' 'NF>=2 {print $2}' "$SYMVERS" | sort -u > /tmp/kmi_allow.txt
           nm -u "$KO" | awk '{print $2}' | sed 's/@.*$//' | sort -u > /tmp/ko_undef.txt
           BAD=$(comm -23 /tmp/ko_undef.txt /tmp/kmi_allow.txt || true)
           if [ -n "$BAD" ]; then
