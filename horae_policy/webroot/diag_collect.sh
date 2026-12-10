@@ -116,10 +116,73 @@ sec "1b. DEVICE TREE & CHARGER KO ADAPTATION"
     echo "--- lsmod (charging / thermal related) ---"
     lsmod 2>/dev/null | grep -iE 'svooc|oplus|vooc|charger|thermal|cgcl|puc|battery' || echo "  <none or lsmod unavailable>"
     echo "--- candidate KO vermagic (module-dir tools/ko) ---"
-    for _ko in "$MODDIR/tools/ko/"*.ko; do
+    _ko_n=0
+    for _ko in "$MODDIR/tools/ko/"*/*.ko "$MODDIR/tools/ko/"*.ko; do
         [ -f "$_ko" ] || continue
-        printf '  %-32s vermagic=%s\n' "${_ko##*/}" "$(modinfo "$_ko" 2>/dev/null | awk -F: '/^vermagic/{gsub(/^ +/,"",$2);print $2}' || echo '?')"
+        _ko_n=$((_ko_n + 1))
+        _rel="${_ko#$MODDIR/tools/ko/}"
+        _vm=$(modinfo "$_ko" 2>/dev/null | awk -F: '/^vermagic/{gsub(/^ +/,"",$2);print $2;exit}')
+        [ -n "$_vm" ] || _vm=$(grep -a -o -m1 'vermagic=[^ ]*' "$_ko" 2>/dev/null | head -n 1 | sed 's/^vermagic=//')
+        printf '  %-32s vermagic=%s\n' "$_rel" "${_vm:-?}"
     done
+    [ "$_ko_n" -gt 0 ] || echo "  <no bundled .ko found under $MODDIR/tools/ko>"
+    echo "--- stock vendor KO (vermagic / KMI CRC / ko_probe, for new-KMI adaptation) ---"
+    _vko=""
+    for _kdir in /vendor_dlkm/lib/modules /vendor/lib/modules /odm/lib/modules /system_dlkm/lib/modules; do
+        [ -d "$_kdir" ] || continue
+        _found=$(find "$_kdir" -maxdepth 4 -name "oplus_chg_v2.ko" 2>/dev/null | head -n 1)
+        if [ -n "$_found" ] && [ -r "$_found" ]; then
+            _vko="$_found"
+            break
+        fi
+    done
+    if [ -z "$_vko" ]; then
+        for _kdir in /vendor_dlkm/lib/modules /vendor/lib/modules /odm/lib/modules /system_dlkm/lib/modules; do
+            [ -d "$_kdir" ] || continue
+            _found=$(find "$_kdir" -maxdepth 4 \( -name "oplus_chg*.ko" -o -name "*.ko" \) 2>/dev/null | head -n 1)
+            if [ -n "$_found" ] && [ -r "$_found" ]; then
+                _vko="$_found"
+                break
+            fi
+        done
+    fi
+    if [ -n "$_vko" ]; then
+        _vvm=$(modinfo "$_vko" 2>/dev/null | awk -F: '/^vermagic/{gsub(/^ +/,"",$2);print $2;exit}')
+        [ -n "$_vvm" ] || _vvm=$(grep -a -o -m1 'vermagic=[^ ]*' "$_vko" 2>/dev/null | head -n 1 | sed 's/^vermagic=//')
+        echo "  stock_ko = $_vko"
+        echo "  vermagic = ${_vvm:-?}"
+        _mv=$(modprobe --dump-modversions "$_vko" 2>/dev/null || true)
+        if [ -n "$_mv" ]; then
+            _mv_cnt=$(printf '%s\n' "$_mv" | wc -l | tr -d ' ')
+            echo "  modversions (${_mv_cnt} symbols, key KMI CRCs):"
+            printf '%s\n' "$_mv" | grep -E '(^|[[:space:]])(module_layout|_printk|scnprintf|_raw_spin_lock_irqsave|_raw_spin_unlock_irqrestore|register_kprobe|register_kretprobe|copy_from_kernel_nofault|ktime_get_with_offset|power_supply_get_by_name|kmalloc_trace|__kmalloc_cache_noprof|kmem_cache_alloc_trace)$' | sed 's/^/    /'
+        else
+            echo "  modversions = <modprobe --dump-modversions unavailable; pull stock_ko above to extract __versions>"
+        fi
+        case "$_vko" in
+            *oplus_chg_v2.ko)
+                if [ -x "$MODDIR/tools/ko_probe" ]; then
+                    _kp_out=$("$MODDIR/tools/ko_probe" "$_vko" 2>&1)
+                    _kp_rc=$?
+                    echo "  ko_probe (rc=$_kp_rc):"
+                    printf '%s\n' "$_kp_out" | sed 's/^/    /'
+                fi
+                ;;
+        esac
+    else
+        echo "  <no readable vendor .ko found under standard module dirs>"
+    fi
+    echo "--- /proc/kallsyms (charging & thermal hook targets) ---"
+    if [ -r /proc/kallsyms ]; then
+        _ks=$(awk '($3 ~ /^(oplus_voocphy_set_fastchg_current|cgcl_strategy|puc[0-9]*_strategy|oplus_chglib_get_shell_temp|thermal_zone_get_temp|find_votable|vote)$/ || $3 ~ /cgcl_strategy_get_data|puc[0-9]*_strategy_get_data|oplus_voocphy_set_fastchg/) { print $2, $3, $4 }' /proc/kallsyms 2>/dev/null | head -n 80)
+        if [ -n "$_ks" ]; then
+            printf '%s\n' "$_ks" | sed 's/^/  /'
+        else
+            echo "  <no matching charging/thermal hook symbols in /proc/kallsyms>"
+        fi
+    else
+        echo "  </proc/kallsyms unreadable>"
+    fi
     echo "--- TZ_MAP currently in effect (from module param) ---"
     echo "  cfg_tz_map = $(read_node "/sys/module/svooc_tune/parameters/cfg_tz_map" 2>/dev/null)"
     echo "--- STOCK BASE/ODM THERMAL CONFIG (decrypted, source of CFG_CURVE) ---"
