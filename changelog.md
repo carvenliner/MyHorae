@@ -11,6 +11,10 @@
   - 加载器区分 `module_layout` CRC / 未知符号 / 保护符号 / vermagic / 页大小；`ko_good` / `ko_bad` 键绑定 `sha256`
   - WebUI「一键诊断并导出压缩包」合并 `2>&1`，修复存在 `FAIL` 项时丢弃 stdout 导出路径与摘要的问题；`diag_collect.sh` 修复相对路径打包与 `tools/ko/*/*.ko` 路径，补齐 `zip` / `busybox tar` / `gzip` 多级兜底与 `0644` 权限，并在 1b 章节补采原厂充电 KO（`vermagic`/KMI CRC/`ko_probe`）与 `/proc/kallsyms` 充电 Hook 符号清单便于新机适配
 
+## v3.7.2
+
+fix: import both VFS namespaces for kernel_write; 9 OnePlus-only ko targets (add 6.6-qcom sm8750); configurable thermal zone map + FAS params; full diagnostic bundle + in-memory FAS log
+
 ## v3.7.1
 
 - **跨机型化重构：功率决策层不再依赖任何本机实测绝对量（PKB110 之外的机型同样可用）**：
