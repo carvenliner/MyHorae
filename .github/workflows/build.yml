@@ -191,6 +191,13 @@ jobs:
         run: |
           set -euo pipefail
           KO="dist_ko/${{ matrix.ver }}/svooc_tune.ko"
+          echo "=== 0. 依赖声明必须为空（Module.symvers 的 module 列只能写 vmlinux）==="
+          DEP=$(strings "$KO" | grep '^depends=' || true)
+          echo "${DEP:-depends=(空)}"
+          if [ "$DEP" != "depends=" ]; then
+            echo "::error::[${{ matrix.ver }}] .modinfo 出现 $DEP，说明 kmi 表第三列被填成了伪模块名，modprobe 会去找不存在的模块"
+            exit 1
+          fi
           echo "=== 1. import_ns 检查（VFS 内部命名空间在零售内核不可用）==="
           NS=$(strings "$KO" | grep '^import_ns=' || true)
           echo "${NS:-（无 import_ns）}"

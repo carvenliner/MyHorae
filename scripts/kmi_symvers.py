@@ -82,7 +82,7 @@ def read_symvers(path):
             except ValueError:
                 continue
             cols += [""] * (5 - len(cols))
-            table[cols[1]] = (crc, cols[2] or "KMI", cols[3] or EXPORT_TYPE, cols[4])
+            table[cols[1]] = (crc, cols[2] or "vmlinux", cols[3] or EXPORT_TYPE, cols[4])
     return table
 
 
@@ -93,7 +93,7 @@ def write_symvers(table, path):
     for sym in sorted(table, key=lambda s: (s != "module_layout", s)):
         crc, modname, export, namespace = table[sym]
         export = export if export in ("EXPORT_SYMBOL", "EXPORT_SYMBOL_GPL") else EXPORT_TYPE
-        lines.append(f"0x{crc:08x}\t{sym}\t{modname or 'KMI'}\t{export}\t{namespace}\n")
+        lines.append(f"0x{crc:08x}\t{sym}\t{modname or 'vmlinux'}\t{export}\t{namespace}\n")
     with open(path, "w", encoding="utf-8") as f:
         f.writelines(lines)
 
@@ -110,7 +110,7 @@ def cmd_gen(ko_dir, out_dir):
         if "module_layout" not in tbl:
             raise SystemExit(f"ERROR: {ver} 的 __versions 里没有 module_layout，产物无 CRC")
         out = os.path.join(out_dir, ver, "Module.symvers")
-        write_symvers({s: (c, "KMI", EXPORT_TYPE, "") for s, c in tbl.items()}, out)
+        write_symvers({s: (c, "vmlinux", EXPORT_TYPE, "") for s, c in tbl.items()}, out)
         print(f"{ver:22s} {len(tbl):3d} symbols  module_layout=0x{tbl['module_layout']:08x}")
 
 

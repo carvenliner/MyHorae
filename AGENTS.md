@@ -60,6 +60,7 @@ python3 scripts/kmi_symvers.py gen|merge|verify ...   # 只解析 ELF，不编�
 - 段内**不存在 CRC = 0** 的符号；
 - `module_layout` CRC 与 `kmi/<ver>/Module.symvers` 中该档的值**完全相等**（4K/16K、KMI1/KMI3 各不相同，见下表）；
 - `.modinfo` 不含 `import_ns=VFS` 等内部命名空间；
+- `.modinfo` 的 `depends=` 为空（符号表第三列必须写 `vmlinux`；写成别的名字会被 modpost 当成真实模块依赖，`modprobe` 会去找一个不存在的模块）；
 - `nm -u` 列出的未定义符号全部命中 `kmi/<ver>/Module.symvers`。
 
 校验命令（CI 与本地同一套）：

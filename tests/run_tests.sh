@@ -385,6 +385,12 @@ for v in $KMI_VER_LIST; do
     if ! awk -F'\t' '$2=="module_layout" && $1 !~ /^0x0+$/ {ok=1} END{exit !ok}' "$f"; then
         KMI_BAD="$KMI_BAD $v:module_layout_missing_or_zero"
     fi
+    # 第三列必须是 vmlinux：填成别的名字会被 modpost 当成真实模块名，
+    # 产物 .modinfo 出现 depends=<伪模块>，modprobe 会去找一个不存在的模块
+    BAD_MOD=$(awk -F'\t' 'NF>=3 && $3!="vmlinux" {print $3}' "$f" | sort -u | head -1)
+    if [ -n "$BAD_MOD" ]; then
+        KMI_BAD="$KMI_BAD $v:bad_module_col($BAD_MOD)"
+    fi
 done
 if [ -z "$KMI_BAD" ]; then
     pass "T14 kmi/<ver>/Module.symvers complete for all 10 targets (module_layout CRC present & non-zero)"
