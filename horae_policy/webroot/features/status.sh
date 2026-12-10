@@ -299,7 +299,7 @@ EOF
             SV_PROTO=$(cat "$SVOOC_PARAM/proto_mode" 2>/dev/null | tr -d '\r\n ')
         fi
         if [ -r "$SVOOC_PARAM/status" ]; then
-            read -r _kp SV_READY SV_MIN SV_MAX SV_SMAX SV_IDX SV_TEMP SV_OUT _c _o _cm _tt _pp SV_SLOPE_NOW SV_PWR_MW SV_EXT_HEAT SV_LIMIT_RSN SV_IEQ_MA < "$SVOOC_PARAM/status" 2>/dev/null
+            read -r _kp SV_READY SV_MIN SV_MAX SV_SMAX SV_IDX SV_TEMP SV_OUT _c _o _cm _tt _pp SV_SLOPE_NOW SV_PWR_MW SV_EXT_HEAT SV_LIMIT_RSN SV_IEQ_MA _rest < "$SVOOC_PARAM/status" 2>/dev/null
         fi
     fi
 

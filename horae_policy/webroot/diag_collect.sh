@@ -375,7 +375,7 @@ if [ -d "$SVOOC_PARAM" ]; then
 
     _kp=0; _rdy=0; _min=0; _max=0; _smax=0; _idx=-1; _ltemp=0; _lout=0; _calls1=0; _ovr1=0
     if [ -r "$SVOOC_PARAM/status" ]; then
-        read -r _kp _rdy _min _max _smax _idx _ltemp _lout _calls1 _ovr1 < "$SVOOC_PARAM/status" 2>/dev/null
+        read -r _kp _rdy _min _max _smax _idx _ltemp _lout _calls1 _ovr1 _rest < "$SVOOC_PARAM/status" 2>/dev/null
     fi
 
     # 解析 dmesg 中最近一次 svooc_tune ready/get_data 行，确认具体挂钩函数
@@ -393,11 +393,15 @@ if [ -d "$SVOOC_PARAM" ]; then
     if [ "$_kp" = "1" ] && [ "$_en" = "1" ] && { [ "$_USB_ON" = "1" ] || [ "$_VOOC_ING" = "1" ] || [ "$_PPS_ING" = "1" ] || [ "$_calls1" -gt 0 ] 2>/dev/null; }; then
         sleep 1.5
         if [ -r "$SVOOC_PARAM/status" ]; then
-            read -r _kp _rdy _min _max _smax _idx _ltemp _lout _calls2 _ovr2 < "$SVOOC_PARAM/status" 2>/dev/null
+            read -r _kp _rdy _min _max _smax _idx _ltemp _lout _calls2 _ovr2 _rest < "$SVOOC_PARAM/status" 2>/dev/null
         fi
     fi
-    _dc=$((${_calls2:-0} - ${_calls1:-0}))
-    _do=$((${_ovr2:-0} - ${_ovr1:-0}))
+    case "$_calls1" in ""|*[!0-9]*) _calls1=0 ;; esac
+    case "$_calls2" in ""|*[!0-9]*) _calls2=0 ;; esac
+    case "$_ovr1"   in ""|*[!0-9]*) _ovr1=0 ;; esac
+    case "$_ovr2"   in ""|*[!0-9]*) _ovr2=0 ;; esac
+    _dc=$((_calls2 - _calls1))
+    _do=$((_ovr2 - _ovr1))
     {
         echo "--- svooc_tune live interception probe (1.5s window) ---"
         echo "usb_online=$_USB_ON voocchg_ing=$_VOOC_ING ppschg_ing=$_PPS_ING"
