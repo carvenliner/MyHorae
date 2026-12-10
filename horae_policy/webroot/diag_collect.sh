@@ -60,6 +60,20 @@ read_node() {
 
 BODY_TMP="${OUT_LOG}.body.tmp"
 : > "$BODY_TMP" || { echo "ERR: cannot write to $OUT_LOG"; exit 1; }
+BUNDLE_DIR="${OUT_LOG%.log}_bundle.tmp"
+rm -rf "$BUNDLE_DIR" 2>/dev/null
+mkdir -p "$BUNDLE_DIR" 2>/dev/null || BUNDLE_DIR=""
+
+bundle_copy() {
+    _bc_src="$1"; _bc_rel="$2"
+    [ -n "$BUNDLE_DIR" ] && [ -r "$_bc_src" ] || return 1
+    _bc_dst="$BUNDLE_DIR/$_bc_rel"
+    mkdir -p "$(dirname "$_bc_dst")" 2>/dev/null || return 1
+    cp -f "$_bc_src" "$_bc_dst" 2>/dev/null || return 1
+    chmod 0644 "$_bc_dst" 2>/dev/null || true
+    echo "  extracted -> $_bc_rel ($(stat -c %s "$_bc_dst" 2>/dev/null || echo '?') bytes)"
+    return 0
+}
 
 # ------------------------------------------------------------
 # 1. 设备与模块基础环境
@@ -151,6 +165,7 @@ sec "1b. DEVICE TREE & CHARGER KO ADAPTATION"
         [ -n "$_vvm" ] || _vvm=$(grep -a -o -m1 'vermagic=[^ ]*' "$_vko" 2>/dev/null | head -n 1 | sed 's/^vermagic=//')
         echo "  stock_ko = $_vko"
         echo "  vermagic = ${_vvm:-?}"
+        bundle_copy "$_vko" "stock/ko/${_vko##*/}" || true
         _mv=$(modprobe --dump-modversions "$_vko" 2>/dev/null || true)
         if [ -n "$_mv" ]; then
             _mv_cnt=$(printf '%s\n' "$_mv" | wc -l | tr -d ' ')
@@ -185,9 +200,8 @@ sec "1b. DEVICE TREE & CHARGER KO ADAPTATION"
     fi
     echo "--- TZ_MAP currently in effect (from module param) ---"
     echo "  cfg_tz_map = $(read_node "/sys/module/svooc_tune/parameters/cfg_tz_map" 2>/dev/null)"
-    echo "--- STOCK BASE/ODM THERMAL CONFIG (decrypted, source of CFG_CURVE) ---"
+    echo "--- STOCK BASE/ODM THERMAL CONFIG (extracted to bundle stock/) ---"
     _crypt="$MODDIR/tools/horae_crypt"
-    _base_tmp="${OUT_LOG}.base.tmp"
     # 找原厂基准配置：base 走 4 个候选路径，target 优先 odm horae_target*.conf
     _base=""
     for _p in /system_ext/etc/horae/horae.conf /vendor/etc/horae/horae.conf /odm/etc/horae/horae.conf /my_product/etc/horae/horae.conf; do
@@ -199,35 +213,40 @@ sec "1b. DEVICE TREE & CHARGER KO ADAPTATION"
             [ -f "$_f" ] && { _target="$_f"; break 2; }
         done
     done
-    if [ -x "$_crypt" ]; then
-        for _pair in "BASE:$_base" "TARGET:$_target"; do
-            _tag="${_pair%%:*}"; _src="${_pair#*:}"
-            if [ -n "$_src" ] && [ -f "$_src" ]; then
-                echo ">>> STOCK_$_tag = $_src ($(stat -c %s "$_src" 2>/dev/null || echo '?') bytes)"
-                if "$_crypt" dec "$_src" "$_base_tmp" 2>/dev/null; then
-                    cat "$_base_tmp" 2>/dev/null | head -c 30000 || echo "<unreadable>"
-                    echo
+    for _pair in "base:$_base" "target:$_target"; do
+        _tag="${_pair%%:*}"; _src="${_pair#*:}"
+        if [ -n "$_src" ] && [ -f "$_src" ]; then
+            echo ">>> STOCK_${_tag} = $_src ($(stat -c %s "$_src" 2>/dev/null || echo '?') bytes)"
+            if [ -x "$_crypt" ] && [ -n "$BUNDLE_DIR" ]; then
+                mkdir -p "$BUNDLE_DIR/stock" 2>/dev/null
+                _dec_out="$BUNDLE_DIR/stock/horae_${_tag}.json"
+                if "$_crypt" dec "$_src" "$_dec_out" 2>/dev/null && [ -s "$_dec_out" ]; then
+                    chmod 0644 "$_dec_out" 2>/dev/null || true
+                    echo "  extracted -> stock/horae_${_tag}.json ($(stat -c %s "$_dec_out" 2>/dev/null || echo '?') bytes)"
                 else
-                    echo "  <decrypt failed>"
+                    rm -f "$_dec_out" 2>/dev/null
+                    echo "  <decrypt failed; copying raw encrypted file>"
+                    bundle_copy "$_src" "stock/horae_${_tag}.conf" || true
                 fi
             else
-                echo ">>> STOCK_$_tag = <absent>"
+                bundle_copy "$_src" "stock/horae_${_tag}.conf" || echo "  <horae_crypt unavailable>"
             fi
-        done
-        rm -f "$_base_tmp" 2>/dev/null
-    else
-        echo "  <horae_crypt unavailable — cannot decrypt stock configs; base=$_base target=$_target>"
-    fi
-    echo "--- STOCK ODM CHARGING STEP TABLES (/odm/firmware/fastchg, source of CFG_CURVE) ---"
+        else
+            echo ">>> STOCK_${_tag} = <absent>"
+        fi
+    done
+    echo "--- STOCK ODM CHARGING STEP TABLES (extracted to bundle stock/fastchg/) ---"
     _odm_n=0
     for _odir in /odm/firmware/fastchg /odm/firmware/fastchg/*; do
         [ -d "$_odir" ] || continue
         for _cname in charging_hyper_mode_config.txt charging_thermal_config_default.txt; do
             [ -f "$_odir/$_cname" ] || continue
             _odm_n=$((_odm_n + 1))
-            echo ">>> $_odir/$_cname ($(stat -c %s "$_odir/$_cname" 2>/dev/null || echo '?') bytes)"
-            cat "$_odir/$_cname" 2>/dev/null | head -c 30000 || echo "<unreadable>"
-            echo
+            _sub="${_odir#/odm/firmware/fastchg}"
+            _sub="${_sub#/}"
+            _rel="stock/fastchg/${_sub:+${_sub}_}${_cname}"
+            echo ">>> $_odir/$_cname"
+            bundle_copy "$_odir/$_cname" "$_rel" || echo "  <copy failed>"
         done
     done
     [ "$_odm_n" -gt 0 ] || echo "  <no ODM fastchg step tables found under /odm/firmware/fastchg>"
@@ -490,38 +509,44 @@ sec "7. PERSISTENCE, OWNERSHIP & OPLUS_LIB"
     [ -f "$STATE_DIR/ownership.list" ] && cat "$STATE_DIR/ownership.list" 2>/dev/null || echo "<missing>"
     echo "--- /data/oplus_lib ---"
     ls -laZ /data/oplus_lib 2>/dev/null || ls -la /data/oplus_lib 2>/dev/null || echo "<missing>"
-    echo "--- FULL curves/*.txt content (user custom curves) ---"
+    [ -f "$STATE_DIR/svooc_tune.conf" ] && bundle_copy "$STATE_DIR/svooc_tune.conf" "current/svooc_tune.conf" >/dev/null 2>&1 || true
+    [ -f "$STATE_DIR/ko_manifest.conf" ] && bundle_copy "$STATE_DIR/ko_manifest.conf" "current/ko_manifest.conf" >/dev/null 2>&1 || true
+    echo "--- user custom curves (extracted to bundle current/curves/) ---"
     _cf_n=0
     for _cf in "$STATE_DIR"/curves/*.txt; do
         [ -f "$_cf" ] || continue
         _cf_n=$((_cf_n + 1))
-        echo ">>> $_cf ($(stat -c %s "$_cf" 2>/dev/null || echo '?') bytes, mtime=$(stat -c '%y' "$_cf" 2>/dev/null || echo '?'))"
-        cat "$_cf" 2>/dev/null || echo "<unreadable>"
+        echo ">>> $_cf (mtime=$(stat -c '%y' "$_cf" 2>/dev/null || echo '?'))"
+        bundle_copy "$_cf" "current/curves/${_cf##*/}" || echo "  <copy failed>"
     done
     [ "$_cf_n" -gt 0 ] || echo "  <no curve .txt files>"
-    echo "--- horae overlay /data/oplus_lib/horae.conf (decrypted current effective JSON) ---"
+    echo "--- horae overlay /data/oplus_lib/horae.conf (extracted to bundle current/) ---"
     _ovl="/data/oplus_lib/horae.conf"
     _crypt="$MODDIR/tools/horae_crypt"
-    _ovl_tmp="${OUT_LOG}.ovl.tmp"
-    if [ -f "$_ovl" ] && [ -x "$_crypt" ]; then
-        if "$_crypt" dec "$_ovl" "$_ovl_tmp" 2>/dev/null; then
-            cat "$_ovl_tmp" 2>/dev/null | head -c 20000 || echo "<unreadable>"
-            echo
+    if [ -f "$_ovl" ] && [ -x "$_crypt" ] && [ -n "$BUNDLE_DIR" ]; then
+        mkdir -p "$BUNDLE_DIR/current" 2>/dev/null
+        _ovl_out="$BUNDLE_DIR/current/horae_overlay.json"
+        if "$_crypt" dec "$_ovl" "$_ovl_out" 2>/dev/null && [ -s "$_ovl_out" ]; then
+            chmod 0644 "$_ovl_out" 2>/dev/null || true
+            echo "  extracted -> current/horae_overlay.json ($(stat -c %s "$_ovl_out" 2>/dev/null || echo '?') bytes)"
         else
-            echo "  <decrypt failed — overlay present but horae_crypt could not decode it>"
+            rm -f "$_ovl_out" 2>/dev/null
+            echo "  <decrypt failed — copying raw overlay>"
+            bundle_copy "$_ovl" "current/horae_overlay.conf" || true
         fi
-        rm -f "$_ovl_tmp" 2>/dev/null
     elif [ -f "$_ovl" ]; then
-        echo "  <overlay present, horae_crypt unavailable: $(ls -la "$_ovl" 2>/dev/null)>"
+        bundle_copy "$_ovl" "current/horae_overlay.conf" || echo "  <overlay present, horae_crypt unavailable>"
     else
         echo "  <no overlay — running on base/ODM config>"
     fi
-    echo "--- MTK custom thermal config ---"
+    echo "--- MTK thermal config (extracted to bundle stock/mtk_thermal/) ---"
+    _mtk_idx=0
     for _mtk in /data/vendor/thermal/custom/thermal.conf /vendor/etc/thermal/thermal.conf; do
         if [ -r "$_mtk" ]; then
+            _mtk_idx=$((_mtk_idx + 1))
+            _mtk_tag=$([ "$_mtk_idx" = "1" ] && echo "custom_thermal.conf" || echo "vendor_thermal.conf")
             echo ">>> $_mtk"
-            cat "$_mtk" 2>/dev/null | head -c 8000 || echo "<unreadable>"
-            echo
+            bundle_copy "$_mtk" "stock/mtk_thermal/$_mtk_tag" || echo "  <copy failed>"
         fi
     done
     echo "--- User backups (gbackup_*) ---"
@@ -597,37 +622,45 @@ rm -f "$BODY_TMP" 2>/dev/null
 chmod 0644 "$OUT_LOG" 2>/dev/null || true
 
 # ------------------------------------------------------------
-# 打包为压缩包，放到用户可访问目录（与 .log 同目录），便于直接取出
+# 打包为压缩包（含精简 .log + stock/ 原厂适配文件 + current/ 当前配置）
 # ------------------------------------------------------------
 ARCHIVE=""
 _OUT_DIR=$(dirname "$OUT_LOG" 2>/dev/null || echo ".")
 _OUT_BASE=$(basename "$OUT_LOG" 2>/dev/null || echo "diag.log")
 _OUT_STEM="${_OUT_BASE%.log}"
-# 优先：系统 zip；cd 到输出目录并使用相对目标名，避免绝对路径或相对参数失效
-if command -v zip >/dev/null 2>&1; then
-    _cand="${OUT_LOG%.log}.zip"
-    ( cd "$_OUT_DIR" 2>/dev/null && zip -q -j "${_OUT_STEM}.zip" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
+_ABS_OUT_DIR=$(cd "$_OUT_DIR" 2>/dev/null && pwd)
+if [ -n "$BUNDLE_DIR" ] && [ -d "$BUNDLE_DIR" ]; then
+    cp -f "$OUT_LOG" "$BUNDLE_DIR/$_OUT_BASE" 2>/dev/null || true
+    _PACK_SRC="$BUNDLE_DIR"
+else
+    _PACK_SRC=""
 fi
-# 兜底 1：busybox zip / busybox tar -czf（Magisk / KSU 自带 busybox 通常含 tar+gzip）
-if [ -z "$ARCHIVE" ]; then
+# 优先：系统 zip（递归打包整个适配包目录）
+if [ -n "$_PACK_SRC" ] && [ -n "$_ABS_OUT_DIR" ] && command -v zip >/dev/null 2>&1; then
+    _cand="${OUT_LOG%.log}.zip"
+    ( cd "$_PACK_SRC" 2>/dev/null && zip -q -r "$_ABS_OUT_DIR/${_OUT_STEM}.zip" . 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
+    [ -n "$ARCHIVE" ] || rm -f "$_cand" 2>/dev/null
+fi
+# 兜底 1：busybox zip / busybox tar -czf（Magisk / KSU / APatch 自带 busybox）
+if [ -z "$ARCHIVE" ] && [ -n "$_PACK_SRC" ] && [ -n "$_ABS_OUT_DIR" ]; then
     for _bb in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox "$(command -v busybox 2>/dev/null)"; do
         [ -n "$_bb" ] && [ -x "$_bb" ] || continue
         _cand="${OUT_LOG%.log}.zip"
-        if ( cd "$_OUT_DIR" 2>/dev/null && "$_bb" zip -q -j "${_OUT_STEM}.zip" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ]; then
+        if ( cd "$_PACK_SRC" 2>/dev/null && "$_bb" zip -q -r "$_ABS_OUT_DIR/${_OUT_STEM}.zip" . 2>/dev/null ) && [ -s "$_cand" ]; then
             ARCHIVE="$_cand"; break
         fi
         rm -f "$_cand" 2>/dev/null
         _cand="${OUT_LOG%.log}.tar.gz"
-        if ( cd "$_OUT_DIR" 2>/dev/null && "$_bb" tar -czf "${_OUT_STEM}.tar.gz" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ]; then
+        if ( cd "$_PACK_SRC" 2>/dev/null && "$_bb" tar -czf "$_ABS_OUT_DIR/${_OUT_STEM}.tar.gz" . 2>/dev/null ) && [ -s "$_cand" ]; then
             ARCHIVE="$_cand"; break
         fi
         rm -f "$_cand" 2>/dev/null
     done
 fi
 # 兜底 2：系统 tar -czf
-if [ -z "$ARCHIVE" ] && command -v tar >/dev/null 2>&1; then
+if [ -z "$ARCHIVE" ] && [ -n "$_PACK_SRC" ] && [ -n "$_ABS_OUT_DIR" ] && command -v tar >/dev/null 2>&1; then
     _cand="${OUT_LOG%.log}.tar.gz"
-    ( cd "$_OUT_DIR" 2>/dev/null && tar -czf "${_OUT_STEM}.tar.gz" "$_OUT_BASE" 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
+    ( cd "$_PACK_SRC" 2>/dev/null && tar -czf "$_ABS_OUT_DIR/${_OUT_STEM}.tar.gz" . 2>/dev/null ) && [ -s "$_cand" ] && ARCHIVE="$_cand"
     [ -n "$ARCHIVE" ] || rm -f "$_cand" 2>/dev/null
 fi
 # 兜底 3：gzip / busybox gzip 单文件压缩（.log.gz）
@@ -646,6 +679,7 @@ if [ -z "$ARCHIVE" ]; then
         done
     fi
 fi
+[ -n "$BUNDLE_DIR" ] && rm -rf "$BUNDLE_DIR" 2>/dev/null
 [ -n "$ARCHIVE" ] && chmod 0644 "$ARCHIVE" 2>/dev/null || true
 
 # 终端回显简洁摘要与日志路径
