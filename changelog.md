@@ -1,13 +1,15 @@
 ## v3.7.3
 
-- **修复 `svooc_tune.ko` 在零售内核上无法加载（`insmod` EPERM）**
-  - 根因：FAS 落盘用 `filp_open` / `kernel_write` 直写 `/data/adb/horae_policy/fas_capture.log`。零售 ColorOS 6.6.118 上前者未导出（`Unknown symbol`，`-ENOENT`），后者是 Android 15 GKI 保护符号（`Protected symbol`，`-EACCES`）
-  - 改为只读模块参数 `fas_log`：环形缓冲经 sysfs 读取（单次最多 `PAGE_SIZE`，取最新尾部），彻底移除 VFS 依赖与两行 `MODULE_IMPORT_NS`
+- **修复 `svooc_tune.ko` 在零售内核上无法加载（`insmod` EPERM / 符号版本不符）**
+  - 根因：FAS 落盘用 `filp_open` / `kernel_write` 直写 `/data/adb/horae_policy/fas_capture.log`（命中未导出与 GKI 保护符号）；且 `ci.android.com` 符号表拉取失效导致部分符号无权威 CRC
+  - 日志改为只读模块参数 `fas_log`：64KB 内存环形缓冲经 sysfs 读取（单次最多 `PAGE_SIZE - 1`，绕环/截断时自动跳过头部半行并做末尾兜底，保证首尾整行完整），`fas_log_lock` 统一为 `raw_spinlock_t`，彻底移除 VFS 依赖与两行 `MODULE_IMPORT_NS`
+  - 清理快照外外部符号：`vscnprintf` 改调用点 `scnprintf` 宏、`params.c` 定长 `memcpy` 改逐字节复制避开 fortify `__warn_printk`、`div_s64` 改内联 `s64_div()`、`thermal_zone_device_type()` 改按 GKI 冻结前缀偏移 4 读取并校验可打印 ASCII
   - `reload=2` 保留兼容位但返回 `-EOPNOTSUPP` 并提示改读 `fas_log`；`diag_collect.sh` 改为读参数节点，旧内核回退读 `fas_capture.log`
-- **档位矩阵按 ABI 去重**：`6.12-mtk` / `6.12-16k-mtk` 与 `6.12` / `6.12-16k` 的 `__versions` CRC 表逐字节相同，删除；加载器移除 `_MTK_FIRST` 死代码
-- **恢复 Android 16 KMI 兜底**：`6.12-kmi1` / `kmi3` × 4K/16K 四档（v3.7.2 误删，会让 A16 不同 KMI 冻结日的机器直接加载失败）
-- **构建期门禁**：`.modinfo` 出现 VFS 内部命名空间直接失败；`nm -u` 每个未定义符号必须命中该 KMI 的 `Module.symvers`；发布模式 `KBUILD_MODPOST_WARN=0`；打包前 `tests/ko_abi_dedupe.py` 按 ABI 去重
-- **加载器诊断**：区分 `module_layout` CRC / 未知符号 / 保护符号 / vermagic / 页大小，不再统一报 `kernel mismatch`；`ko_good` / `ko_bad` 键绑定 `sha256`，模块升级替换同名 ko 后不会误用旧缓存
+- **内置 10 档 KMI 符号表快照 + 构建期严格门禁**：废弃失效的在线 AOSP 拉取，改用仓库内置 `kmi/<ver>/Module.symvers`（第三列统一为 `vmlinux`，避免 `.modinfo` 出现 `depends=KMI`）；全模式不传 `KBUILD_MODPOST_WARN`（严格 modpost）；出包前校验 `depends=` 为空、无 VFS `import_ns`、`__versions` 与 `module_layout` CRC 逐档匹配、`nm -u` 全命中白名单，打包前 `tests/ko_abi_dedupe.py` 按 ABI 去重
+- **档位矩阵整理**：删除与 `6.12` / `6.12-16k` ABI 等价的 `6.12-mtk` ×2，恢复 Android 16 KMI 兜底 `6.12-kmi1` / `kmi3` × 4K/16K，共 10 档（仅面向 OPPO / OnePlus / realme 零售内核）；加载器移除 `_MTK_FIRST` 死代码
+- **加载器诊断与 WebUI 日志导出修复**：
+  - 加载器区分 `module_layout` CRC / 未知符号 / 保护符号 / vermagic / 页大小；`ko_good` / `ko_bad` 键绑定 `sha256`
+  - WebUI「一键诊断并导出压缩包」合并 `2>&1`，修复存在 `FAIL` 项时丢弃 stdout 导出路径与摘要的问题；`diag_collect.sh` 修复相对路径打包与 `tools/ko/*/*.ko` 路径，补齐 `zip` / `busybox tar` / `gzip` 多级兜底与 `0644` 权限，并在 1b 章节补采原厂充电 KO（`vermagic`/KMI CRC/`ko_probe`）与 `/proc/kallsyms` 充电 Hook 符号清单便于新机适配
 
 ## v3.7.1
 

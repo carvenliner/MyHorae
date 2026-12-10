@@ -48,11 +48,12 @@ CI（`.github/workflows/build.yml`）目前覆盖 **10 套** ARM64 GKI 目标，
 
 > **档位划分依据是「KMI 代际 × 页大小」，不是 SoC 厂商。** 同一 KMI 下 MTK 与高通的 `__versions` CRC 表完全一致（`6.12-mtk` 曾实测与 `6.12` 逐字节相同），故 `-mtk` / `-qcom` 变体已按 ABI 去重删除。跨平台差异（热区名、`batt_spec_curr`、voocphy/cgcl/puc2 拓扑）全部在运行时探测，不进编译期分支。
 
-**构建期四道门禁**（任一失败即终止打包）：
-1. `.modinfo` 中出现 VFS 内部命名空间（`import_ns=*VFS*`）→ 直接失败，防止内核态文件读写再次混入；
-2. `__versions` 段非空、无 CRC=0 符号、`module_layout` 与该档 `kmi/<ver>/Module.symvers` 完全相等 → 否则失败（缺符号表时 modpost 会把 CRC 全写 0，产物静默变废件）；
-3. `nm -u` 的每个未定义符号必须命中该档 `kmi/<ver>/Module.symvers`，未命中即失败；
-4. 打包前 `tests/ko_abi_dedupe.py` 解析各档 `__versions`，CRC 表重复则失败，强制合并冗余档。
+**构建期五道门禁**（任一失败即终止打包）：
+1. `.modinfo` 的 `depends=` 必须为空（`Module.symvers` 第三列须为 `vmlinux`，否则 modprobe 会寻找不存在的依赖模块）；
+2. `.modinfo` 中出现 VFS 内部命名空间（`import_ns=*VFS*`）→ 直接失败，防止内核态文件读写再次混入；
+3. `__versions` 段非空、无 CRC=0 符号、`module_layout` 与该档 `kmi/<ver>/Module.symvers` 完全相等 → 否则失败（缺符号表时 modpost 会把 CRC 全写 0，产物静默变废件）；
+4. `nm -u` 的每个未定义符号必须命中该档 `kmi/<ver>/Module.symvers`，未命中即失败；
+5. 打包前 `tests/ko_abi_dedupe.py` 解析各档 `__versions`，CRC 表重复则失败，强制合并冗余档。
 
 ### 关键构建原理
 1. **KMI 符号 CRC（唯一真源是仓库内 `kmi/<ver>/Module.symvers`）**：不再从 `ci.android.com` 在线拉取 `vmlinux.symvers`（该接口已失效，且拉取失败时 modpost 会把全部 CRC 写成 0）。十档快照由真机验证过的发布 `.ko` 的 `__versions` 段反推生成，CI 直接拷入 `$KOUT/Module.symvers`；缺档直接失败。生成/校验：`python3 scripts/kmi_symvers.py gen|verify`。
@@ -91,7 +92,7 @@ CI（`.github/workflows/build.yml`）目前覆盖 **10 套** ARM64 GKI 目标，
 
 当新机型升级到新的 GKI 分支（如 `6.12` 新 KMI 或 `6.18`）导致 `insmod` 报 `Exec format error` / `Invalid argument` / symbol CRC mismatch 时：
 
-1. 在真机获取 `uname -r`（确认内核大版本与 KMI 日期，如 `android16-6.12-2026-xx`）及 `getconf PAGESIZE`（`4096` 或 `16384`）；确认 `__versions` 中 `module_layout` 的 CRC，与现有 10 档逐一比对是否已有 ABI 等价档。
+1. 在真机运行 `chg_ctl.sh diag`（或在 WebUI 点击「一键诊断并导出压缩包」），从 1b 章节直接获取 `uname -r`、`PAGESIZE`、原厂充电 KO 的 `vermagic` / 关键 KMI CRC / `ko_probe` 结果以及 `/proc/kallsyms` 充电符号清单；将 `module_layout` CRC 与现有 10 档逐一比对，确认是否已有 ABI 等价档。
 2. 在 `.github/workflows/build.yml` 的 `build-ko.strategy.matrix.include` 中新增一条矩阵项：
    - `ver`：遵循 `<major.minor>[-16k][-kmiN]` 命名（与 `svooc_insmod_auto()` 通配符自动兼容，无需改 Shell 代码）。
    - `repo` / `branch` / `page_size`：填写厂商内核分支与页大小；优先在 OnePlusOSS 组织下找分支（适配范围见第 2 节声明）。

@@ -225,7 +225,7 @@ MyHorae/
 4. **跨内核矩阵编译警告策略**
    - CI 覆盖 10 档内核矩阵（5.15 / 6.1 / 6.6 / 6.6-16k / 6.12 系列，含 4K 与 16K 页、CFI、KMI1/KMI3）：
      - **C 编译阶段**受 Clang `-Werror` 类检查约束：禁止遗留未使用的 `static` 函数/变量（`-Wunused-function`）、禁止恒真/恒假位运算比较（`-Wtautological-bitwise-compare`）。
-     - **`modpost` 阶段**一律 `KBUILD_MODPOST_WARN=0`，符号 CRC 由仓库内 `kmi/<ver>/Module.symvers` 提供（见第 0.3 节）。缺符号必须编译失败，禁止降级为警告。
+     - **`modpost` 阶段**完全不传 `KBUILD_MODPOST_WARN`（传 `0` 也会触发 `-w` 宽松模式），符号 CRC 由仓库内 `kmi/<ver>/Module.symvers` 提供（见第 0.3 节）。缺符号必须编译失败，禁止降级为警告。
 5. **产品策略红线**
    - `max_safe_temp`、`batt_max_temp`、`stop_soc`（CGCL/PUC 策略退回红线）、`ap_max_temp`（`tz_ret` 主板温区伪造上限）与 `VOOC_DISABLE` / `VOOC_NOT_ALLOW` 拦截策略属于有意功能，重构或性能优化时**不得静默改变安全上限或回退策略**。
 
