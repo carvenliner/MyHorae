@@ -2232,7 +2232,7 @@ function chgGetLiveShellTempDeci(s) {
   if (fastActive && svT > 0 && svT < 900) return svT;
   if (shT > 0 && shT < 900) return shT;
   if (online && svT > 0 && svT < 900) return svT;
-  const hEl = $('liveTemp');
+  const hEl = $('dTemp');
   const m = hEl && hEl.textContent ? hEl.textContent.match(/([\d.]+)/) : null;
   return m ? Math.round((parseFloat(m[1]) || 0) * 10) : 0;
 }
@@ -4010,32 +4010,7 @@ let _chgSwitchesDirty = false;
 function chgMarkPending() {
   _chgSwitchesDirty = true;
   _svTuneUserEditing = true;
-  const fab = $('mainFab');
-  if (fab) fab.classList.add('is-dirty');
-}
-
-function onSvBypassLedToggle(el) {
-  chgMarkPending();
-  if (el && el.checked) {
-    const chgSw = $('chgEnableSwitch');
-    if (chgSw && chgSw.checked) {
-      chgSw.checked = false;
-      toast('已自动关闭自定义曲线：绕过上层 COOL_DOWN 会旁路 .txt 曲线，由壳温/电芯红线接管（点「部署」生效）', 4200);
-    } else {
-      toast('开启后将绕过上层 COOL_DOWN，.txt 曲线不再生效（点「部署」生效）', 3600);
-    }
-  }
-}
-
-function onChgEnableToggle(el) {
-  chgMarkPending();
-  if (el && el.checked) {
-    const ledSw = $('svBypassLedSwitch');
-    if (ledSw && ledSw.checked) {
-      ledSw.checked = false;
-      toast('已自动关闭「忽略亮屏与上层限流」：使自定义 .txt 充电曲线生效（点「部署」生效）', 3800);
-    }
-  }
+  syncFabState();
 }
 
 async function sysRefreshCpulimit() {
