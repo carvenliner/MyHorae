@@ -741,15 +741,21 @@
           </div>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:6px;padding:6px 8px;border-radius:10px;background:var(--md-surface-container-low)">
-          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer">
-            <span style="font-size:12px">解除亮屏限流 <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(拦截 LED_ON + COOL_DOWN)</span></span>
-            <input type="checkbox" id="svBypassLedSwitch" checked onchange="chgImmediateSwitchApply()" style="accent-color:var(--md-primary);width:16px;height:16px">
-          </label>
-          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer">
-            <span style="font-size:12px">解除智能/夜间慢充 <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(拦截 BCC / SLOW_CHG_VOTER)</span></span>
-            <input type="checkbox" id="svBypassSmartSwitch" checked onchange="chgImmediateSwitchApply()" style="accent-color:var(--md-primary);width:16px;height:16px">
-          </label>
+        <div style="display:flex;flex-direction:column;gap:8px;padding:8px 10px;border-radius:12px;background:var(--md-surface-container-low)">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div style="font-size:12px;min-width:0">解除亮屏限流 <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(拦截 LED_ON + COOL_DOWN)</span></div>
+            <label class="md-switch" style="flex-shrink:0">
+              <input type="checkbox" id="svBypassLedSwitch" checked onchange="chgImmediateSwitchApply()">
+              <span class="md-switch-track"><span class="md-switch-thumb"></span></span>
+            </label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div style="font-size:12px;min-width:0">解除智能/夜间慢充 <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(拦截 BCC / SLOW_CHG_VOTER)</span></div>
+            <label class="md-switch" style="flex-shrink:0">
+              <input type="checkbox" id="svBypassSmartSwitch" checked onchange="chgImmediateSwitchApply()">
+              <span class="md-switch-track"><span class="md-switch-thumb"></span></span>
+            </label>
+          </div>
         </div>
         <div style="font-size:11px;color:var(--md-on-surface-variant);margin-top:2px">
           开关与协议切换即时生效；调整温度/电量/回差阈值后点击右下角「部署」保存
@@ -761,8 +767,8 @@
 
   <!-- ==================== 分区 4: 充电记录与 FAS 决策 ==================== -->
   <div id="paneRecords" class="tab-pane" style="padding-bottom:84px">
-    <div class="md-card" style="padding:14px 16px;margin-bottom:10px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+    <div class="md-card" style="padding:14px 14px 12px;margin-bottom:10px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
         <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap">
           <span style="font-size:16px;font-weight:700;color:var(--md-on-surface)">充电记录</span>
           <span id="chgRecStateBadge" class="pill" style="font-size:10px;padding:1px 7px">待机</span>
@@ -776,52 +782,111 @@
           </label>
         </div>
       </div>
-      <div id="chgRecCurrentMeta" style="font-size:11.5px;color:var(--md-on-surface-variant);margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-        拔电零写入 · 仅充电时每 5s 记录（手指滑动曲线查看任意时刻）
+
+      <div class="rec-hero-bar">
+        <div class="rec-hero-top">
+          <span id="chgRecCurrentMeta" class="rec-hero-time" onclick="chgRecOpenModal()" style="cursor:pointer">暂无充电记录 · 连接充电器后自动采样</span>
+          <span id="chgRecProtoChip" class="rec-chip proto" style="display:none">--</span>
+        </div>
+        <div class="rec-hero-chips" id="chgRecHeroChips" style="display:none">
+          <span class="rec-chip" id="chgRecStatDur">--</span>
+          <span class="rec-chip" id="chgRecSocChip">--</span>
+          <span class="rec-chip wh" id="chgRecWhChip">--</span>
+        </div>
       </div>
+
       <div id="chgRecSummaryGrid" class="telemetry-grid rec-summary-grid">
         <div class="tele-cell"><div class="tele-label">平均功率</div><div class="tele-val" id="chgRecStatAvgP">--</div></div>
         <div class="tele-cell"><div class="tele-label">峰值功率</div><div class="tele-val" id="chgRecStatMaxP">--</div></div>
-        <div class="tele-cell"><div class="tele-label">充入 / 耗时</div><div class="tele-val" id="chgRecStatDur">--</div></div>
+        <div class="tele-cell"><div class="tele-label">峰值电流</div><div class="tele-val" id="chgRecStatMaxI">--</div></div>
         <div class="tele-cell"><div class="tele-label">最高温度</div><div class="tele-val" id="chgRecStatMaxT">--</div></div>
+      </div>
+
+      <div id="chgRecBottleneckWrap" class="rec-bn-wrap" style="display:none">
+        <div id="chgRecBottleneckBar" class="rec-bn-bar"></div>
+        <div id="chgRecBottleneckLegend" class="rec-bn-legend"></div>
       </div>
     </div>
 
-    <div class="md-card" style="padding:12px 10px">
-      <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-bottom:8px" id="chgRecMetricToggles">
-        <button type="button" class="sm tonal-primary" data-m="pwr" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('pwr', this)"><span style="width:6px;height:6px;border-radius:50%;background:#ef4444;flex-shrink:0"></span>功率</button>
-        <button type="button" class="sm tonal-primary" data-m="curr" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('curr', this)"><span style="width:6px;height:6px;border-radius:50%;background:#3b82f6;flex-shrink:0"></span>电流</button>
-        <button type="button" class="sm" data-m="vbat" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('vbat', this)"><span style="width:6px;height:6px;border-radius:50%;background:#8b5cf6;flex-shrink:0"></span>电压</button>
-        <button type="button" class="sm" data-m="soc" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('soc', this)"><span style="width:6px;height:6px;border-radius:50%;background:#22c55e;flex-shrink:0"></span>电量</button>
-        <button type="button" class="sm tonal-primary" data-m="btemp" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('btemp', this)"><span style="width:6px;height:6px;border-radius:50%;background:#f97316;flex-shrink:0"></span>温度</button>
-      </div>
-
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;font-size:11px;color:var(--md-on-surface-variant)">
+    <div class="md-card" style="padding:10px 10px 12px;margin-bottom:10px">
+      <div class="rec-toolbar">
+        <div class="rec-mode-seg" role="tablist" aria-label="图表视图切换">
+          <button type="button" class="rec-mode-btn active" id="chgRecModeSplit" onclick="chgRecSetViewMode('split')">分图</button>
+          <button type="button" class="rec-mode-btn" id="chgRecModeCombined" onclick="chgRecSetViewMode('combined')">综合</button>
+        </div>
         <div style="display:flex;align-items:center;gap:4px">
           <button type="button" class="sm" style="padding:2px 7px;font-size:11px" onclick="chgRecStepEvent(-1)">◀ 事件</button>
           <button type="button" class="sm" style="padding:2px 7px;font-size:11px" onclick="chgRecStepEvent(1)">事件 ▶</button>
-        </div>
-        <div style="display:flex;align-items:center;gap:4px">
           <button type="button" class="sm" style="padding:2px 7px;font-size:11px" onclick="chgRecZoom(1.5)">+</button>
           <button type="button" class="sm" style="padding:2px 7px;font-size:11px" onclick="chgRecZoom(1/1.5)">-</button>
           <button type="button" class="sm" id="chgRecZoomLbl" style="padding:2px 7px;font-size:11px" onclick="chgRecResetZoom()">1.0x</button>
         </div>
       </div>
 
-      <div id="chgRecChartWrap" style="position:relative;width:100%;height:260px;user-select:none;-webkit-user-select:none;touch-action:none">
-        <canvas id="chgRecCanvas" style="width:100%;height:100%;display:block;border-radius:10px"></canvas>
+      <!-- Scene 风格高信息密度分图模式（默认） -->
+      <div id="chgRecSplitWrap" class="rec-split-wrap">
+        <div class="rec-subchart">
+          <div class="rec-subchart-hd">
+            <span class="rec-subchart-title"><span style="width:7px;height:7px;border-radius:50%;background:#ef4444"></span>功率 / 时间 <span style="font-weight:400;opacity:0.65;font-size:10.5px">含电量参考</span></span>
+            <span class="rec-subchart-val" id="chgRecValPwr">--</span>
+          </div>
+          <div class="rec-subchart-box" id="chgRecBoxPwr" style="height:146px">
+            <canvas id="chgRecCanvasPwr"></canvas>
+          </div>
+        </div>
+        <div class="rec-subchart">
+          <div class="rec-subchart-hd">
+            <span class="rec-subchart-title"><span style="width:7px;height:7px;border-radius:50%;background:#f97316"></span>温度 / 时间 <span style="font-weight:400;opacity:0.65;font-size:10.5px">电芯 · 壳温</span></span>
+            <span class="rec-subchart-val" id="chgRecValTemp">--</span>
+          </div>
+          <div class="rec-subchart-box" id="chgRecBoxTemp" style="height:126px">
+            <canvas id="chgRecCanvasTemp"></canvas>
+          </div>
+        </div>
+        <div class="rec-subchart">
+          <div class="rec-subchart-hd">
+            <span class="rec-subchart-title"><span style="width:7px;height:7px;border-radius:50%;background:#3b82f6"></span>电流 & 电压 / 时间</span>
+            <span class="rec-subchart-val" id="chgRecValCurr">--</span>
+          </div>
+          <div class="rec-subchart-box" id="chgRecBoxCurr" style="height:126px">
+            <canvas id="chgRecCanvasCurr"></canvas>
+          </div>
+        </div>
       </div>
 
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:10.5px;color:var(--md-on-surface-variant)">
+      <!-- 传统综合叠加模式 -->
+      <div id="chgRecCombinedWrap" style="display:none">
+        <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-bottom:8px" id="chgRecMetricToggles">
+          <button type="button" class="sm tonal-primary" data-m="pwr" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('pwr', this)"><span style="width:6px;height:6px;border-radius:50%;background:#ef4444;flex-shrink:0"></span>功率</button>
+          <button type="button" class="sm tonal-primary" data-m="curr" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('curr', this)"><span style="width:6px;height:6px;border-radius:50%;background:#3b82f6;flex-shrink:0"></span>电流</button>
+          <button type="button" class="sm" data-m="vbat" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('vbat', this)"><span style="width:6px;height:6px;border-radius:50%;background:#8b5cf6;flex-shrink:0"></span>电压</button>
+          <button type="button" class="sm" data-m="soc" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('soc', this)"><span style="width:6px;height:6px;border-radius:50%;background:#22c55e;flex-shrink:0"></span>电量</button>
+          <button type="button" class="sm tonal-primary" data-m="btemp" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('btemp', this)"><span style="width:6px;height:6px;border-radius:50%;background:#f97316;flex-shrink:0"></span>温度</button>
+        </div>
+
+        <div id="chgRecChartWrap" style="position:relative;width:100%;height:260px;user-select:none;-webkit-user-select:none;touch-action:none">
+          <canvas id="chgRecCanvas" style="width:100%;height:100%;display:block;border-radius:10px"></canvas>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:10.5px;color:var(--md-on-surface-variant)">
         <span style="display:inline-flex;align-items:center;gap:4px"><span style="width:10px;height:6px;border-radius:2px;background:rgba(245,158,11,0.22);border:1px solid rgba(245,158,11,0.45)"></span>温控限流</span>
         <span style="display:inline-flex;align-items:center;gap:4px"><span style="width:10px;height:6px;border-radius:2px;background:rgba(139,92,246,0.20);border:1px solid rgba(139,92,246,0.45)"></span>高压/CV软刹</span>
         <span style="display:inline-flex;align-items:center;gap:4px"><span style="width:10px;height:6px;border-radius:2px;background:rgba(239,68,68,0.20);border:1px solid rgba(239,68,68,0.45)"></span>红线旁路</span>
         <span style="margin-left:auto;opacity:0.75">滑动查值 · 双指缩放</span>
       </div>
 
-      <div id="chgRecNodeDetail" style="margin-top:8px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-size:12px;line-height:1.55;color:var(--md-on-surface-variant)">
+      <div id="chgRecNodeDetail" style="margin-top:8px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-size:12px;line-height:1.5;color:var(--md-on-surface-variant)">
         暂无采样数据；连接充电器后守护进程会自动记录
       </div>
+    </div>
+
+    <div class="md-card" id="chgRecSegCard" style="padding:12px 14px;display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span style="font-size:13.5px;font-weight:700;color:var(--md-on-surface)">分段充电效率</span>
+        <span style="font-size:10.5px;color:var(--md-on-surface-variant)">均功 · 均温 · 耗时</span>
+      </div>
+      <div id="chgRecSegList" class="rec-seg-list"></div>
     </div>
   </div>
 </div>

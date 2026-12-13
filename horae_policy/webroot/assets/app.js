@@ -4698,15 +4698,18 @@ let chgRecActiveSession = '';
 let chgRecLastNewestSession = '';
 let chgRecLoadSeq = 0;
 const CHG_REC_METRICS_KEY = 'horae_chg_rec_metrics_v1';
+const CHG_REC_VIEW_MODE_KEY = 'horae_chg_rec_view_mode_v1';
 const chgRecMetrics = { pwr: true, curr: true, vbat: false, soc: false, btemp: true };
+let chgRecViewMode = 'split';
 
 /* 视口状态：viewStart / viewEnd 为数据索引区间 [0, n-1]，支持按钮缩放、双指缩放/平移与单指滑动十字准星 */
 let chgRecViewStart = 0;
 let chgRecViewEnd = 0;
 let chgRecCanvasInited = false;
 let chgRecPlotBox = { l: 40, r: 38, t: 16, b: 24, w: 300, h: 220 };
+let chgRecSplitPlotBox = { l: 4, r: 4, t: 8, b: 18, w: 300, h: 120 };
 
-/* 从 localStorage 恢复曲线显示项，并同步顶部 5 个切换按钮高亮态 */
+/* 从 localStorage 恢复曲线显示项与视图模式 */
 function chgRecLoadSavedMetrics() {
   try {
     const raw = localStorage.getItem(CHG_REC_METRICS_KEY);
@@ -4718,8 +4721,30 @@ function chgRecLoadSavedMetrics() {
         });
       }
     }
+    const vm = localStorage.getItem(CHG_REC_VIEW_MODE_KEY);
+    if (vm === 'split' || vm === 'combined') chgRecViewMode = vm;
   } catch (_) {}
   chgRecSyncMetricButtons();
+  chgRecApplyViewModeDom();
+}
+
+function chgRecApplyViewModeDom() {
+  const splitWrap = $('chgRecSplitWrap');
+  const combWrap = $('chgRecCombinedWrap');
+  const btnS = $('chgRecModeSplit');
+  const btnC = $('chgRecModeCombined');
+  const isSplit = chgRecViewMode === 'split';
+  if (splitWrap) splitWrap.style.display = isSplit ? '' : 'none';
+  if (combWrap) combWrap.style.display = isSplit ? 'none' : '';
+  if (btnS) btnS.classList.toggle('active', isSplit);
+  if (btnC) btnC.classList.toggle('active', !isSplit);
+}
+
+function chgRecSetViewMode(mode) {
+  chgRecViewMode = (mode === 'combined') ? 'combined' : 'split';
+  try { localStorage.setItem(CHG_REC_VIEW_MODE_KEY, chgRecViewMode); } catch (_) {}
+  chgRecApplyViewModeDom();
+  chgRecRenderSvg();
 }
 
 function chgRecSaveMetrics() {
@@ -4739,15 +4764,44 @@ function chgRecSyncMetricButtons() {
   });
 }
 
+function chgRecFmtElapsed(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s === 0) return '0';
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  if (m < 60) return r === 0 ? `${m}m` : `${m}m${r}s`;
+  const h = Math.floor(m / 60);
+  const rm = m % 60;
+  return rm === 0 ? `${h}h` : `${h}h${rm}m`;
+}
+
+function chgRecFmtDurZh(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return `${s}秒`;
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  if (m < 60) return r > 0 ? `${m}分${r}秒` : `${m}分钟`;
+  const h = Math.floor(m / 60);
+  const rm = m % 60;
+  return `${h}小时${rm}分`;
+}
+
 function chgRecUpdateMetaBar() {
   const metaEl = $('chgRecCurrentMeta');
+  const protoEl = $('chgRecProtoChip');
   if (!metaEl) return;
   const cur = chgRecSessions.find(x => x.fn === chgRecActiveSession) || chgRecSessions[0];
   if (!cur) {
-    metaEl.textContent = '暂无充电记录 · 连接充电器后自动采样（拔电零写入）';
+    metaEl.textContent = '暂无充电记录 · 连接充电器后自动采样';
+    if (protoEl) protoEl.style.display = 'none';
     return;
   }
-  metaEl.textContent = `${chgRecFmtDateTime(cur.t0)}~${chgRecFmtTime(cur.t1)} · ${cur.s0}%→${cur.s1}% · 峰值 ${cur.maxp}W (${cur.proto || 'DCP'})`;
+  metaEl.textContent = `${chgRecFmtDateTime(cur.t0)} ~ ${chgRecFmtTime(cur.t1)} · ${cur.cnt || 0} 点`;
+  if (protoEl) {
+    protoEl.textContent = cur.proto || 'DCP';
+    protoEl.style.display = '';
+  }
 }
 
 const FAS_LIMIT_LABELS = {
@@ -4868,37 +4922,134 @@ async function chgRecSelectSession(fn) {
   await chgRecLoadSession(fn);
 }
 
-/* 汇总统计：平均功率、峰值功率、充入电量/总耗时、最高温度 */
+/* 汇总统计：平均功率、峰值功率、峰值电流、最高温度、+Wh 能量积分、限流瓶颈占比与分段效率 */
 function chgRecUpdateSummary() {
-  const elAvg = $('chgRecStatAvgP');
-  const elMax = $('chgRecStatMaxP');
-  const elDur = $('chgRecStatDur');
-  const elT   = $('chgRecStatMaxT');
+  const elAvg  = $('chgRecStatAvgP');
+  const elMax  = $('chgRecStatMaxP');
+  const elMaxI = $('chgRecStatMaxI');
+  const elT    = $('chgRecStatMaxT');
+  const elDur  = $('chgRecStatDur');
+  const elSoc  = $('chgRecSocChip');
+  const elWh   = $('chgRecWhChip');
+  const heroChips = $('chgRecHeroChips');
+  const bnWrap = $('chgRecBottleneckWrap');
+  const bnBar  = $('chgRecBottleneckBar');
+  const bnLeg  = $('chgRecBottleneckLegend');
+  const segCard = $('chgRecSegCard');
+  const segList = $('chgRecSegList');
+
   if (!chgRecRows.length) {
     if (elAvg) elAvg.textContent = '--';
     if (elMax) elMax.textContent = '--';
+    if (elMaxI) elMaxI.textContent = '--';
+    if (elT) elT.textContent = '--';
     if (elDur) elDur.textContent = '--';
-    if (elT)   elT.textContent = '--';
+    if (heroChips) heroChips.style.display = 'none';
+    if (bnWrap) bnWrap.style.display = 'none';
+    if (segCard) segCard.style.display = 'none';
     return;
   }
-  let sumP = 0, maxP = 0, maxBT = 0, maxST = 0;
-  for (const r of chgRecRows) {
+
+  let sumP = 0, maxP = 0, maxI = 0, maxBT = 0, maxST = 0, wh = 0;
+  let cFull = 0, cTherm = 0, cCv = 0, cRed = 0, cOff = 0;
+  const segDefs = [
+    { label: '0-20%',   lo: 0,  hi: 20,  sumP: 0, sumT: 0, cnt: 0, sec: 0 },
+    { label: '20-40%',  lo: 20, hi: 40,  sumP: 0, sumT: 0, cnt: 0, sec: 0 },
+    { label: '40-60%',  lo: 40, hi: 60,  sumP: 0, sumT: 0, cnt: 0, sec: 0 },
+    { label: '60-80%',  lo: 60, hi: 80,  sumP: 0, sumT: 0, cnt: 0, sec: 0 },
+    { label: '80-100%', lo: 80, hi: 101, sumP: 0, sumT: 0, cnt: 0, sec: 0 },
+  ];
+
+  for (let i = 0; i < chgRecRows.length; i++) {
+    const r = chgRecRows[i];
     sumP += r.pwr;
     if (r.pwr > maxP) maxP = r.pwr;
+    if (r.curr > maxI) maxI = r.curr;
     if (r.btemp > maxBT) maxBT = r.btemp;
     if (r.stemp > maxST) maxST = r.stemp;
+
+    let dt = 0;
+    if (i > 0) {
+      dt = Math.max(0, Math.min(30, r.ts - chgRecRows[i - 1].ts));
+      wh += ((r.pwr + chgRecRows[i - 1].pwr) * 0.5 * dt) / 3600;
+    }
+
+    if (r.fasEn !== 1) cOff++;
+    else if (r.fasLim === 0) cFull++;
+    else if (r.fasLim >= 1 && r.fasLim <= 4) cTherm++;
+    else if (r.fasLim === 5) cCv++;
+    else cRed++;
+
+    const seg = segDefs.find(s => r.soc >= s.lo && r.soc < s.hi) || segDefs[segDefs.length - 1];
+    seg.sumP += r.pwr;
+    seg.sumT += r.btemp;
+    seg.cnt++;
+    seg.sec += (i > 0 ? dt : 0);
   }
-  const avgP = sumP / chgRecRows.length;
+
+  const n = chgRecRows.length;
+  const avgP = sumP / n;
   const first = chgRecRows[0];
-  const last = chgRecRows[chgRecRows.length - 1];
+  const last = chgRecRows[n - 1];
   const durSec = Math.max(0, last.ts - first.ts);
-  const durMin = Math.round(durSec / 60);
   const dSoc = last.soc - first.soc;
-  const durTxt = durMin >= 1 ? `${durMin}分` : `${durSec}秒`;
+
+  if (heroChips) heroChips.style.display = '';
+  if (elDur) elDur.textContent = `耗时 ${chgRecFmtDurZh(durSec)}`;
+  if (elSoc) elSoc.textContent = `${first.soc}% → ${last.soc}% (${dSoc >= 0 ? '+' : ''}${dSoc}%)`;
+  if (elWh) elWh.textContent = `+${wh.toFixed(1)} Wh`;
+
   if (elAvg) elAvg.textContent = `${avgP.toFixed(1)}W`;
   if (elMax) elMax.textContent = `${maxP.toFixed(1)}W`;
-  if (elDur) elDur.textContent = `${dSoc >= 0 ? '+' : ''}${dSoc}% / ${durTxt}`;
+  if (elMaxI) elMaxI.textContent = `${maxI.toFixed(2)}A`;
   if (elT) elT.textContent = `${Math.max(maxBT, maxST).toFixed(1)}°C`;
+
+  /* 限流瓶颈占比进度条 */
+  if (bnWrap && bnBar && bnLeg) {
+    const items = [
+      { name: '全速', cnt: cFull,  color: '#22c55e' },
+      { name: '温控', cnt: cTherm, color: '#f59e0b' },
+      { name: '高压CV', cnt: cCv,  color: '#8b5cf6' },
+      { name: '红线', cnt: cRed,   color: '#ef4444' },
+      { name: '未接管', cnt: cOff, color: '#94a3b8' },
+    ].filter(x => x.cnt > 0);
+    if (items.length) {
+      bnWrap.style.display = '';
+      bnBar.innerHTML = items.map(x =>
+        `<div class="rec-bn-seg" style="width:${(x.cnt / n * 100).toFixed(1)}%;background:${x.color}"></div>`
+      ).join('');
+      bnLeg.innerHTML = items.map(x =>
+        `<span class="rec-bn-item"><span class="rec-bn-dot" style="background:${x.color}"></span>${x.name} ${Math.round(x.cnt / n * 100)}%</span>`
+      ).join('');
+    } else {
+      bnWrap.style.display = 'none';
+    }
+  }
+
+  /* 分段充电效率卡片 */
+  if (segCard && segList) {
+    const activeSegs = segDefs.filter(s => s.cnt > 0);
+    if (activeSegs.length >= 1) {
+      const peakSegAvg = Math.max(10, ...activeSegs.map(s => s.sumP / s.cnt));
+      segCard.style.display = '';
+      segList.innerHTML = activeSegs.map(s => {
+        const sAvgP = s.sumP / s.cnt;
+        const sAvgT = s.sumT / s.cnt;
+        const pct = Math.max(6, Math.min(100, (sAvgP / peakSegAvg) * 100));
+        return `
+          <div class="rec-seg-row">
+            <span class="rec-seg-lbl">${s.label}</span>
+            <div class="rec-seg-track"><div class="rec-seg-fill" style="width:${pct.toFixed(1)}%"></div></div>
+            <span class="rec-seg-num">${sAvgP.toFixed(1)}W</span>
+            <span class="rec-seg-sub">${sAvgT.toFixed(1)}°</span>
+            <span class="rec-seg-sub">${chgRecFmtElapsed(s.sec)}</span>
+          </div>
+        `;
+      }).join('');
+    } else {
+      segCard.style.display = 'none';
+    }
+  }
 }
 
 async function chgRecRefresh() {
@@ -5113,137 +5264,443 @@ function chgRecSelectNode(idx) {
 
 function chgRecRenderNodeDetail(idx) {
   const box = $('chgRecNodeDetail');
+  const vp = $('chgRecValPwr');
+  const vt = $('chgRecValTemp');
+  const vc = $('chgRecValCurr');
   if (!box) return;
   if (idx < 0 || !chgRecRows[idx]) {
     box.innerHTML = '暂无采样数据；连接充电器后守护进程会自动记录';
+    if (vp) vp.textContent = '--';
+    if (vt) vt.textContent = '--';
+    if (vc) vc.textContent = '--';
     return;
   }
   const r = chgRecRows[idx];
+  const t0 = chgRecRows[0] ? chgRecRows[0].ts : r.ts;
+  const elapsed = chgRecFmtElapsed(Math.max(0, r.ts - t0));
+  if (vp) vp.innerHTML = `<span style="color:#ef4444">${r.pwr.toFixed(1)}W</span> · <span style="color:#22c55e">${r.soc}%</span>`;
+  if (vt) vt.innerHTML = `<span style="color:#f97316">${r.btemp.toFixed(1)}°</span>` + (r.stemp > 0 ? ` · <span style="color:#06b6d4">${r.stemp.toFixed(1)}°</span>` : '');
+  if (vc) vc.innerHTML = `<span style="color:#3b82f6">${r.curr.toFixed(2)}A</span> · <span style="color:#8b5cf6">${r.vbat.toFixed(3)}V</span>`;
+
   const [limText, limCls] = FAS_LIMIT_LABELS[r.fasLim] || [`策略码 ${r.fasLim}`, ''];
   const extText = FAS_EXT_LABELS[r.fasExt] || `外热(${r.fasExt})`;
   const reasonTag = r.reasons && r.reasons.length
-    ? `<span class="badge-tonal" style="font-size:10px;padding:1px 6px;margin-left:6px">${r.reasons.join(' · ')}</span>`
+    ? `<span class="badge-tonal" style="font-size:10px;padding:1px 6px;margin-left:5px">${r.reasons.join(' · ')}</span>`
     : '';
   const fasState = r.fasEn === 1
-    ? `<span class="pill ${limCls || 'ok'}" style="font-size:10.5px;padding:1px 7px">FAS 接管 · ${limText}</span>`
-    : `<span class="pill" style="font-size:10.5px;padding:1px 7px">未接管 / 原厂控制</span>`;
+    ? `<span class="pill ${limCls || 'ok'}" style="font-size:10.5px;padding:1px 7px">FAS · ${limText}</span>`
+    : `<span class="pill" style="font-size:10.5px;padding:1px 7px">未接管 / 原厂</span>`;
 
   box.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
-      <div style="font-weight:700;color:var(--md-on-surface)">${chgRecFmtTime(r.ts)} · ${r.proto} <span style="font-weight:400;opacity:0.7">(#${idx + 1}/${chgRecRows.length})</span>${reasonTag}</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+      <div style="font-weight:700;color:var(--md-on-surface);font-size:12px">
+        ${chgRecFmtTime(r.ts)} <span style="font-weight:500;opacity:0.7">+${elapsed}</span> · ${r.proto}
+        <span style="font-weight:400;opacity:0.6;font-size:11px">(#${idx + 1}/${chgRecRows.length})</span>${reasonTag}
+      </div>
       ${fasState}
     </div>
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:11.5px;color:var(--md-on-surface)">
-      <div>功率 <b style="color:#ef4444">${r.pwr.toFixed(1)} W</b></div>
-      <div>电流 <b style="color:#3b82f6">${r.curr.toFixed(2)} A</b></div>
-      <div>电压 <b style="color:#8b5cf6">${r.vbat.toFixed(3)} V</b></div>
-      <div>电量 <b style="color:#22c55e">${r.soc}%</b></div>
-      <div>电池 <b style="color:#f97316">${r.btemp.toFixed(1)}°C</b></div>
-      <div>壳温 <b>${r.stemp > 0 ? r.stemp.toFixed(1) + '°C' : '--'}</b></div>
+    <div class="rec-detail-grid">
+      <div class="rec-detail-cell"><div class="rec-detail-k">功率</div><div class="rec-detail-v" style="color:#ef4444">${r.pwr.toFixed(1)}W</div></div>
+      <div class="rec-detail-cell"><div class="rec-detail-k">电流</div><div class="rec-detail-v" style="color:#3b82f6">${r.curr.toFixed(2)}A</div></div>
+      <div class="rec-detail-cell"><div class="rec-detail-k">电压</div><div class="rec-detail-v" style="color:#8b5cf6">${r.vbat.toFixed(3)}V</div></div>
+      <div class="rec-detail-cell"><div class="rec-detail-k">电量</div><div class="rec-detail-v" style="color:#22c55e">${r.soc}%</div></div>
+      <div class="rec-detail-cell"><div class="rec-detail-k">电芯</div><div class="rec-detail-v" style="color:#f97316">${r.btemp.toFixed(1)}°C</div></div>
+      <div class="rec-detail-cell"><div class="rec-detail-k">壳温</div><div class="rec-detail-v" style="color:#06b6d4">${r.stemp > 0 ? r.stemp.toFixed(1) + '°C' : '--'}</div></div>
+      <div class="rec-detail-cell"><div class="rec-detail-k">目标流</div><div class="rec-detail-v">${r.fasOut > 0 ? (r.fasOut / 1000).toFixed(2) + 'A' : '--'}</div></div>
+      <div class="rec-detail-cell"><div class="rec-detail-k">目标温</div><div class="rec-detail-v">${r.fasTgt > 0 ? r.fasTgt.toFixed(1) + '°C' : '--'}</div></div>
     </div>
-    <div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--md-outline-variant);font-size:11.5px">
-      FAS 目标电流: <b>${r.fasOut > 0 ? (r.fasOut / 1000).toFixed(2) + ' A' : '--'}</b> ·
-      目标控温: <b>${r.fasTgt > 0 ? r.fasTgt.toFixed(1) + '°C' : '--'}</b> ·
-      外热判定: <b>${extText}</b>
+    <div style="margin-top:6px;font-size:11px;display:flex;align-items:center;justify-content:space-between;color:var(--md-on-surface-variant)">
+      <span>外热判定: <b style="color:var(--md-on-surface)">${extText}</b></span>
+      <span style="opacity:0.75">点击曲线或拖动查看任意时刻</span>
     </div>
   `;
 }
 
-/* 绑定 Canvas 手指滑动十字准星与双指捏合缩放 */
+/* 绑定 Canvas 手指滑动十字准星与双指捏合缩放（综合图 + 3张分图联动） */
 function chgRecInitCanvasEvents() {
   if (chgRecCanvasInited) return;
-  const cvs = $('chgRecCanvas');
-  if (!cvs) return;
+  const cvsMain = $('chgRecCanvas');
+  if (!cvsMain) return;
   chgRecCanvasInited = true;
 
-  const ptrs = new Map();
-  let pinchDist0 = 0;
-  let pinchMidX0 = 0;
+  const bindCanvas = (cvs, getBox) => {
+    if (!cvs) return;
+    const ptrs = new Map();
+    let pinchDist0 = 0;
+    let pinchMidX0 = 0;
 
-  const clientXToIdx = (clientX) => {
-    const rect = cvs.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const { l, w } = chgRecPlotBox;
-    const frac = Math.max(0, Math.min(1, (x - l) / Math.max(1, w)));
-    const span = Math.max(0, chgRecViewEnd - chgRecViewStart);
-    return Math.max(0, Math.min(chgRecRows.length - 1, Math.round(chgRecViewStart + frac * span)));
-  };
+    const clientXToIdx = (clientX) => {
+      const rect = cvs.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const box = getBox();
+      const frac = Math.max(0, Math.min(1, (x - box.l) / Math.max(1, box.w)));
+      const span = Math.max(0, chgRecViewEnd - chgRecViewStart);
+      return Math.max(0, Math.min(chgRecRows.length - 1, Math.round(chgRecViewStart + frac * span)));
+    };
 
-  cvs.addEventListener('pointerdown', (e) => {
-    if (!chgRecRows.length) return;
-    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    try { cvs.setPointerCapture(e.pointerId); } catch (_) {}
-    if (ptrs.size === 2) {
-      const a = Array.from(ptrs.values());
-      pinchDist0 = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
-      pinchMidX0 = (a[0].x + a[1].x) / 2;
-    } else if (ptrs.size === 1) {
-      chgRecSelectNode(clientXToIdx(e.clientX));
-    }
-  });
-
-  cvs.addEventListener('pointermove', (e) => {
-    if (!ptrs.has(e.pointerId) || !chgRecRows.length) return;
-    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (ptrs.size === 2 && pinchDist0 > 12) {
-      const a = Array.from(ptrs.values());
-      const dist = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
-      const midX = (a[0].x + a[1].x) / 2;
-      const ratio = dist / pinchDist0;
-      if (ratio > 1.12 || ratio < 0.89) {
-        chgRecZoom(ratio, clientXToIdx(midX));
-        pinchDist0 = dist;
-        pinchMidX0 = midX;
-      } else if (chgRecViewEnd - chgRecViewStart < chgRecRows.length - 1) {
-        /* 放大状态下支持双指同步左右平移视口 */
-        const dx = midX - pinchMidX0;
-        const span = Math.max(1, chgRecViewEnd - chgRecViewStart);
-        const shift = Math.round((-dx / Math.max(1, chgRecPlotBox.w)) * span);
-        if (shift !== 0) {
-          let ns = Math.max(0, Math.min(chgRecRows.length - 1 - span, chgRecViewStart + shift));
-          chgRecViewStart = ns;
-          chgRecViewEnd = Math.min(chgRecRows.length - 1, ns + span);
-          pinchMidX0 = midX;
-          chgRecRenderSvg();
-        }
+    cvs.addEventListener('pointerdown', (e) => {
+      if (!chgRecRows.length) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { cvs.setPointerCapture(e.pointerId); } catch (_) {}
+      if (ptrs.size === 2) {
+        const a = Array.from(ptrs.values());
+        pinchDist0 = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+        pinchMidX0 = (a[0].x + a[1].x) / 2;
+      } else if (ptrs.size === 1) {
+        chgRecSelectNode(clientXToIdx(e.clientX));
       }
-    } else if (ptrs.size === 1) {
-      const idx = clientXToIdx(e.clientX);
-      if (idx !== chgRecSelectedIdx) chgRecSelectNode(idx);
-    }
-  });
+    });
 
-  const endPtr = (e) => {
-    ptrs.delete(e.pointerId);
-    if (ptrs.size < 2) { pinchDist0 = 0; pinchMidX0 = 0; }
+    cvs.addEventListener('pointermove', (e) => {
+      if (!ptrs.has(e.pointerId) || !chgRecRows.length) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (ptrs.size === 2 && pinchDist0 > 12) {
+        const a = Array.from(ptrs.values());
+        const dist = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+        const midX = (a[0].x + a[1].x) / 2;
+        const ratio = dist / pinchDist0;
+        if (ratio > 1.12 || ratio < 0.89) {
+          chgRecZoom(ratio, clientXToIdx(midX));
+          pinchDist0 = dist;
+          pinchMidX0 = midX;
+        } else if (chgRecViewEnd - chgRecViewStart < chgRecRows.length - 1) {
+          const dx = midX - pinchMidX0;
+          const span = Math.max(1, chgRecViewEnd - chgRecViewStart);
+          const shift = Math.round((-dx / Math.max(1, getBox().w)) * span);
+          if (shift !== 0) {
+            let ns = Math.max(0, Math.min(chgRecRows.length - 1 - span, chgRecViewStart + shift));
+            chgRecViewStart = ns;
+            chgRecViewEnd = Math.min(chgRecRows.length - 1, ns + span);
+            pinchMidX0 = midX;
+            chgRecRenderSvg();
+          }
+        }
+      } else if (ptrs.size === 1) {
+        const idx = clientXToIdx(e.clientX);
+        if (idx !== chgRecSelectedIdx) chgRecSelectNode(idx);
+      }
+    });
+
+    const endPtr = (e) => {
+      ptrs.delete(e.pointerId);
+      if (ptrs.size < 2) { pinchDist0 = 0; pinchMidX0 = 0; }
+    };
+    cvs.addEventListener('pointerup', endPtr);
+    cvs.addEventListener('pointercancel', endPtr);
   };
-  cvs.addEventListener('pointerup', endPtr);
-  cvs.addEventListener('pointercancel', endPtr);
+
+  bindCanvas(cvsMain, () => chgRecPlotBox);
+  bindCanvas($('chgRecCanvasPwr'), () => chgRecSplitPlotBox);
+  bindCanvas($('chgRecCanvasTemp'), () => chgRecSplitPlotBox);
+  bindCanvas($('chgRecCanvasCurr'), () => chgRecSplitPlotBox);
+
   window.addEventListener('resize', () => {
     if (getActivePaneId() === 'paneRecords') chgRecRenderSvg();
   });
-  /* 监听容器真实尺寸变化，解决切 Tab 或隐藏态初次渲染时 clientWidth=0 导致宽度没占满的问题 */
   if (typeof ResizeObserver === 'function') {
-    const wrap = $('chgRecChartWrap');
-    if (wrap) {
-      const ro = new ResizeObserver(() => {
-        if (wrap.clientWidth > 0 && getActivePaneId() === 'paneRecords') {
-          chgRecRenderSvg();
-        }
-      });
-      ro.observe(wrap);
-    }
+    const ro = new ResizeObserver(() => {
+      if (getActivePaneId() === 'paneRecords') chgRecRenderSvg();
+    });
+    ['chgRecChartWrap', 'chgRecBoxPwr'].forEach(id => {
+      const el = $(id);
+      if (el) ro.observe(el);
+    });
   }
 }
 
-/* 保留原函数名 chgRecRenderSvg 以兼容既有调用，底层切换为高分屏 Canvas 渲染 */
+/* Scene 风格细方格分图渲染器：支持 FAS 瓶颈色带、双曲线、淡参考线、经过时间 X 轴与联动十字准星 */
+function chgRecDrawSubChart(cvsId, boxId, cfg) {
+  const cvs = $(cvsId);
+  const wrap = $(boxId);
+  if (!cvs || !wrap) return false;
+  const rectW = Math.round(wrap.getBoundingClientRect().width);
+  const rectH = Math.round(wrap.getBoundingClientRect().height);
+  if (rectW <= 0) return false;
+
+  const cssW = Math.max(200, rectW);
+  const cssH = Math.max(100, rectH || 126);
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  if (cvs.width !== Math.round(cssW * dpr) || cvs.height !== Math.round(cssH * dpr)) {
+    cvs.width = Math.round(cssW * dpr);
+    cvs.height = Math.round(cssH * dpr);
+  }
+  const ctx = cvs.getContext('2d');
+  if (!ctx) return true;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  const cs = getComputedStyle(document.documentElement);
+  const colText = (cs.getPropertyValue('--md-on-surface-variant') || '#888').trim();
+  const colGrid = (cs.getPropertyValue('--md-outline-variant') || 'rgba(128,128,128,0.20)').trim();
+  const colPri  = (cs.getPropertyValue('--md-primary') || '#3b82f6').trim();
+
+  if (!chgRecRows.length) {
+    ctx.fillStyle = colText;
+    ctx.font = '12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('暂无充电曲线数据', cssW / 2, cssH / 2);
+    return true;
+  }
+
+  const sIdx = Math.max(0, Math.min(chgRecRows.length - 1, chgRecViewStart));
+  const eIdx = Math.max(sIdx, Math.min(chgRecRows.length - 1, chgRecViewEnd));
+  const visCount = eIdx - sIdx + 1;
+
+  const pad = { l: 4, r: 4, t: 12, b: 18 };
+  const pw = cssW - pad.l - pad.r;
+  const ph = cssH - pad.t - pad.b;
+  chgRecSplitPlotBox = { l: pad.l, r: pad.r, t: pad.t, b: pad.b, w: pw, h: ph };
+  const xAt = (i) => pad.l + (visCount <= 1 ? pw / 2 : ((i - sIdx) / (visCount - 1)) * pw);
+
+  /* 1. FAS 瓶颈淡色带（仅在主功率图上绘制，保持温度/电流图通透清爽） */
+  if (cfg.showBands) {
+    for (let i = sIdx; i <= eIdx; i++) {
+      const lim = chgRecRows[i].fasLim;
+      let bg = '';
+      if (lim >= 1 && lim <= 4) bg = 'rgba(245,158,11,0.10)';
+      else if (lim === 5) bg = 'rgba(139,92,246,0.10)';
+      else if (lim === 6) bg = 'rgba(239,68,68,0.12)';
+      if (!bg) continue;
+      const x0 = i === sIdx ? pad.l : (xAt(i - 1) + xAt(i)) / 2;
+      const x1 = i === eIdx ? pad.l + pw : (xAt(i) + xAt(i + 1)) / 2;
+      ctx.fillStyle = bg;
+      ctx.fillRect(x0, pad.t, Math.max(1, x1 - x0), ph);
+    }
+  }
+
+  /* 2. Scene 风格细腻水平 + 垂直方格网格 */
+  ctx.save();
+  ctx.strokeStyle = colGrid;
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = 0.75;
+  const hSteps = 4;
+  for (let g = 0; g <= hSteps; g++) {
+    const gy = pad.t + ph * (1 - g / hSteps);
+    ctx.beginPath();
+    ctx.moveTo(pad.l, gy);
+    ctx.lineTo(pad.l + pw, gy);
+    ctx.stroke();
+  }
+  const vSteps = 5;
+  for (let v = 0; v <= vSteps; v++) {
+    const gx = pad.l + (pw * v) / vSteps;
+    ctx.beginPath();
+    ctx.moveTo(gx, pad.t);
+    ctx.lineTo(gx, pad.t + ph);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  /* 3. 左右 Y 轴内嵌刻度（仅 3 档：底/中/顶，清爽不遮曲线） */
+  ctx.font = '9.5px sans-serif';
+  const leftAxis = cfg.series[0];
+  const rightAxis = cfg.rightAxis || null;
+  for (let g = 0; g <= 2; g++) {
+    const frac = g / 2;
+    const gy = pad.t + ph * (1 - frac);
+    const lv = leftAxis.min + (leftAxis.max - leftAxis.min) * frac;
+    ctx.fillStyle = leftAxis.color;
+    ctx.textAlign = 'left';
+    ctx.fillText(leftAxis.fmt(lv), pad.l + 2, g === 0 ? gy - 2 : gy + (g === 2 ? 9 : -2));
+    if (rightAxis) {
+      const rv = rightAxis.min + (rightAxis.max - rightAxis.min) * frac;
+      ctx.fillStyle = rightAxis.color;
+      ctx.textAlign = 'right';
+      ctx.fillText(rightAxis.fmt(rv), pad.l + pw - 2, g === 0 ? gy - 2 : gy + (g === 2 ? 9 : -2));
+    }
+  }
+
+  /* 4. 经过时间 X 轴刻度（Scene 风格：0, 10m, 20m, 30m） */
+  ctx.fillStyle = colText;
+  ctx.font = '9.5px sans-serif';
+  const t0 = chgRecRows[0].ts;
+  const xTicks = Math.min(5, visCount);
+  for (let k = 0; k < xTicks; k++) {
+    const ti = xTicks <= 1 ? sIdx : Math.round(sIdx + (k / (xTicks - 1)) * (eIdx - sIdx));
+    const tx = xAt(ti);
+    ctx.textAlign = k === 0 ? 'left' : (k === xTicks - 1 ? 'right' : 'center');
+    ctx.fillText(chgRecFmtElapsed(chgRecRows[ti].ts - t0), tx, cssH - 4);
+  }
+
+  /* 5. 绘制各条折线 */
+  cfg.series.forEach(s => {
+    if (s.skip) return;
+    const span = Math.max(s.max - s.min, 0.001);
+    const yAt = (v) => pad.t + ph - Math.max(0, Math.min(1, (v - s.min) / span)) * ph;
+
+    ctx.save();
+    ctx.beginPath();
+    let started = false;
+    for (let i = sIdx; i <= eIdx; i++) {
+      const val = s.get(chgRecRows[i]);
+      if (s.ignoreZero && val <= 0) continue;
+      const px = xAt(i);
+      const py = yAt(val);
+      if (!started) { ctx.moveTo(px, py); started = true; }
+      else ctx.lineTo(px, py);
+    }
+    if (!started) { ctx.restore(); return; }
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.width || 1.8;
+    if (s.dash) ctx.setLineDash(s.dash);
+    if (s.alpha != null) ctx.globalAlpha = s.alpha;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    if (s.fill && visCount >= 2) {
+      ctx.setLineDash([]);
+      ctx.lineTo(xAt(eIdx), pad.t + ph);
+      ctx.lineTo(xAt(sIdx), pad.t + ph);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
+      grad.addColorStop(0, s.fillTop);
+      grad.addColorStop(1, s.fillBot);
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+    ctx.restore();
+  });
+
+  /* 6. 联动十字准星与高亮点 */
+  if (chgRecSelectedIdx >= sIdx && chgRecSelectedIdx <= eIdx) {
+    const sx = xAt(chgRecSelectedIdx);
+    ctx.save();
+    ctx.strokeStyle = colPri;
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(sx, pad.t);
+    ctx.lineTo(sx, pad.t + ph);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const r = chgRecRows[chgRecSelectedIdx];
+    cfg.series.forEach(s => {
+      if (s.skip || s.noDot) return;
+      const val = s.get(r);
+      if (s.ignoreZero && val <= 0) return;
+      const span = Math.max(s.max - s.min, 0.001);
+      const sy = pad.t + ph - Math.max(0, Math.min(1, (val - s.min) / span)) * ph;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = s.color;
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+  return true;
+}
+
+function chgRecRenderSplitCharts() {
+  const wrap = $('chgRecBoxPwr');
+  if (wrap && wrap.getBoundingClientRect().width <= 0) {
+    requestAnimationFrame(() => {
+      if (wrap.getBoundingClientRect().width > 0) chgRecRenderSplitCharts();
+    });
+    return;
+  }
+
+  let maxPwr = 20, maxCurr = 2, maxTemp = 45, minTemp = 26, hasShell = false;
+  let minV = 3.6, maxV = 4.55;
+  if (chgRecRows.length) {
+    const sIdx = Math.max(0, Math.min(chgRecRows.length - 1, chgRecViewStart));
+    const eIdx = Math.max(sIdx, Math.min(chgRecRows.length - 1, chgRecViewEnd));
+    minTemp = 60; maxTemp = 25;
+    minV = 4.6; maxV = 3.4;
+    for (let i = sIdx; i <= eIdx; i++) {
+      const r = chgRecRows[i];
+      if (r.pwr > maxPwr) maxPwr = r.pwr;
+      if (r.curr > maxCurr) maxCurr = r.curr;
+      if (r.btemp > maxTemp) maxTemp = r.btemp;
+      if (r.btemp < minTemp) minTemp = r.btemp;
+      if (r.stemp > 0) {
+        hasShell = true;
+        if (r.stemp > maxTemp) maxTemp = r.stemp;
+        if (r.stemp < minTemp) minTemp = r.stemp;
+      }
+      if (r.vbat > 2.5) {
+        if (r.vbat < minV) minV = r.vbat;
+        if (r.vbat > maxV) maxV = r.vbat;
+      }
+    }
+    maxPwr = Math.ceil(maxPwr / 10) * 10;
+    maxCurr = Math.ceil(maxCurr);
+    maxTemp = Math.ceil((maxTemp + 2) / 5) * 5;
+    minTemp = Math.max(15, Math.floor((minTemp - 2) / 5) * 5);
+    minV = Math.max(3.2, Math.floor((minV - 0.1) * 10) / 10);
+    maxV = Math.min(4.8, Math.ceil((maxV + 0.1) * 10) / 10);
+    if (maxV - minV < 0.4) { minV = Math.max(3.2, minV - 0.2); maxV = Math.min(4.8, maxV + 0.2); }
+  }
+
+  /* 1. 功率 / 时间（叠加淡绿色电量参考线，复刻 Scene 视觉） */
+  const socRef = {
+    color: '#22c55e', min: 0, max: 100, width: 1.4, alpha: 0.55, dash: [4, 3],
+    get: r => r.soc, fmt: v => `${Math.round(v)}%`,
+  };
+  chgRecDrawSubChart('chgRecCanvasPwr', 'chgRecBoxPwr', {
+    showBands: true,
+    rightAxis: socRef,
+    series: [
+      {
+        color: '#ef4444', min: 0, max: maxPwr, width: 2.1,
+        fill: true, fillTop: 'rgba(239,68,68,0.22)', fillBot: 'rgba(239,68,68,0.01)',
+        get: r => r.pwr, fmt: v => `${Math.round(v)}W`,
+      },
+      socRef,
+    ],
+  });
+
+  /* 2. 温度 / 时间（电芯 + 壳温双线） */
+  chgRecDrawSubChart('chgRecCanvasTemp', 'chgRecBoxTemp', {
+    showBands: false,
+    series: [
+      {
+        color: '#f97316', min: minTemp, max: maxTemp, width: 2.0,
+        fill: true, fillTop: 'rgba(249,115,22,0.18)', fillBot: 'rgba(249,115,22,0.01)',
+        get: r => r.btemp, fmt: v => `${Math.round(v)}°`,
+      },
+      {
+        color: '#06b6d4', min: minTemp, max: maxTemp, width: 1.7,
+        ignoreZero: true, skip: !hasShell,
+        get: r => r.stemp, fmt: v => `${Math.round(v)}°`,
+      },
+    ],
+  });
+
+  /* 3. 电流 & 电压 / 时间（双 Y 轴） */
+  const vbatSeries = {
+    color: '#8b5cf6', min: minV, max: maxV, width: 1.7,
+    get: r => r.vbat, fmt: v => `${v.toFixed(1)}V`,
+  };
+  chgRecDrawSubChart('chgRecCanvasCurr', 'chgRecBoxCurr', {
+    showBands: false,
+    rightAxis: vbatSeries,
+    series: [
+      {
+        color: '#3b82f6', min: 0, max: maxCurr, width: 2.0,
+        fill: true, fillTop: 'rgba(59,130,246,0.18)', fillBot: 'rgba(59,130,246,0.01)',
+        get: r => r.curr, fmt: v => `${v.toFixed(1)}A`,
+      },
+      vbatSeries,
+    ],
+  });
+}
+
+/* 保留原函数名 chgRecRenderSvg 以兼容既有调用，按当前模式分派分图/综合高分屏 Canvas 渲染 */
 function chgRecRenderSvg() {
+  if (chgRecViewMode === 'split') {
+    chgRecRenderSplitCharts();
+    return;
+  }
   const cvs = $('chgRecCanvas');
   if (!cvs) return;
   const wrap = $('chgRecChartWrap');
   const rectW = wrap ? Math.round(wrap.getBoundingClientRect().width) : 0;
   const rectH = wrap ? Math.round(wrap.getBoundingClientRect().height) : 0;
-  /* 若容器尚处于隐藏态 (width=0)，延后一帧待布局完成后重绘，绝不按 340px 硬渲染 */
   if (wrap && rectW <= 0) {
     requestAnimationFrame(() => {
       if (wrap.getBoundingClientRect().width > 0) chgRecRenderSvg();
@@ -5279,7 +5736,6 @@ function chgRecRenderSvg() {
   const eIdx = Math.max(sIdx, Math.min(chgRecRows.length - 1, chgRecViewEnd));
   const visCount = eIdx - sIdx + 1;
 
-  /* 左右留白压至 2px，Y 轴刻度改绘于网格线上方图内贴边，让曲线真正占满整个容器宽度 */
   const pad = { l: 2, r: 2, t: 16, b: 22 };
   const pw = cssW - pad.l - pad.r;
   const ph = cssH - pad.t - pad.b;
@@ -5287,7 +5743,6 @@ function chgRecRenderSvg() {
 
   const xAt = (i) => pad.l + (visCount <= 1 ? pw / 2 : ((i - sIdx) / (visCount - 1)) * pw);
 
-  /* 1. 绘制 FAS 策略区间背景色带 */
   for (let i = sIdx; i <= eIdx; i++) {
     const lim = chgRecRows[i].fasLim;
     let bg = '';
@@ -5301,7 +5756,6 @@ function chgRecRenderSvg() {
     ctx.fillRect(x0, pad.t, Math.max(1, x1 - x0), ph);
   }
 
-  /* 2. 计算可视区间内各指标的合理量程 */
   let maxPwr = 20, maxCurr = 2, maxTemp = 48, minTemp = 25;
   for (let i = sIdx; i <= eIdx; i++) {
     const r = chgRecRows[i];
@@ -5328,7 +5782,6 @@ function chgRecRenderSvg() {
     ? defs[4]
     : (defs.find(d => chgRecMetrics[d.key] && d.key !== leftDef.key) || null);
 
-  /* 3. 绘制水平网格与左右双 Y 轴刻度 */
   ctx.font = '10px sans-serif';
   ctx.lineWidth = 1;
   for (let g = 0; g <= 4; g++) {
@@ -5355,7 +5808,6 @@ function chgRecRenderSvg() {
     }
   }
 
-  /* 4. 绘制时间 X 轴刻度（最多 5 个均匀刻度） */
   ctx.fillStyle = colText;
   const xTicks = Math.min(5, visCount);
   for (let k = 0; k < xTicks; k++) {
@@ -5365,7 +5817,6 @@ function chgRecRenderSvg() {
     ctx.fillText(chgRecFmtShortTime(chgRecRows[ti].ts), tx, cssH - 6);
   }
 
-  /* 5. 绘制各条折线（功率附带淡渐变面积填充） */
   defs.forEach(d => {
     if (!chgRecMetrics[d.key]) return;
     const span = Math.max(d.max - d.min, 0.001);
@@ -5396,7 +5847,6 @@ function chgRecRenderSvg() {
     }
   });
 
-  /* 6. 绘制当前选中点的十字准星与高亮点 */
   if (chgRecSelectedIdx >= sIdx && chgRecSelectedIdx <= eIdx) {
     const sx = xAt(chgRecSelectedIdx);
     ctx.strokeStyle = colPri;
