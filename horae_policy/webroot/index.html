@@ -743,10 +743,6 @@
 
         <div style="display:flex;flex-direction:column;gap:6px;padding:6px 8px;border-radius:10px;background:var(--md-surface-container-low)">
           <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer">
-            <span style="font-size:12px">脱离高压限流（自由 FAS） <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(默认关闭；勾选后忽略 full_limit，贴近截止电压时由 FAS 软稳压)</span></span>
-            <input type="checkbox" id="svBypassFullSwitch" onchange="chgImmediateSwitchApply()" style="accent-color:var(--md-primary);width:16px;height:16px">
-          </label>
-          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer">
             <span style="font-size:12px">解除亮屏限流 <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(拦截 LED_ON + COOL_DOWN)</span></span>
             <input type="checkbox" id="svBypassLedSwitch" checked onchange="chgImmediateSwitchApply()" style="accent-color:var(--md-primary);width:16px;height:16px">
           </label>
@@ -952,9 +948,9 @@
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">FAS 三通道闭环</b>：融合壳温 + 电芯 + 主板温度及实时温升斜率，自动贴着设定的<b style="color:var(--md-on-surface)">目标控温</b>（默认 <code>44°C</code>）平滑加减电流，避免功率大起大落。</div>
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">控温风格</b>：决定升降流灵敏度与常规保底——<code>温柔</code>（降流灵敏/升流缓，常规保底 1.2A）、<code>均衡</code>（升降对称，常规保底 1.8A）、<code>激进</code>（<b style="color:var(--md-on-surface)">默认</b>，快充优先/升流快，常规保底 2.2A）；小功率机型自动不超过硬件上限 35%（最低 0.8A），超目标温 <code>+1.5°C</code> 时统一放开至 <code>0.5A</code> 优先压温。</div>
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">自由输入</b>：温度输入框不受滑块刻度上限（如 <code>52°C</code>）限制，滑块仅作快捷调节，合法数值均可直接手填；仅<b style="color:var(--md-on-surface)">高电量退回</b>固定限制在 <code>1% ~ 80%</code>（默认 <code>80%</code>）。</div>
-      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">二、软限流开关与「脱离高压限流（自由 FAS）」</div>
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">二、软限流开关与原厂高压保护</div>
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">亮屏限流 / 智能慢充</b>：默认解除（屏蔽 <code>LED_ON</code> / <code>COOL_DOWN</code> / <code>BCC</code> / <code>SLOW_CHG</code>）。</div>
-      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">脱离高压限流（自由 FAS，默认关闭）</b>：未勾选时遵循原厂 <code>full_limit</code> 高压阶梯保护，高压段显示「电池高压保护（<code>LIMIT_OEM_CV</code>）」属正常现象；勾选后忽略 <code>full_limit</code>，改由 FAS 在贴近截止电压 <code>v_full</code> 时启用三段式温和软保护（<code>-30mV</code> 止升、<code>0mV</code> 缓降、<code>+20mV</code> 加速降流；未采集到 <code>v_full</code> 时以 <code>4480mV</code> 止升兜底），兼顾提速与防顶穿断充。</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">原厂高压恒压保护（<code>LIMIT_OEM_CV</code>）</b>：始终严格遵循原厂 <code>full_limit</code> 高压限流防硬件 OVP 断充，高电量/高内阻压降阶段显示「电池高压保护」属正常物理保护。</div>
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">协议控制</b>：右上角「协议」下拉可屏蔽不需要的快充协议（需充电头支持目标协议）。</div>
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">三、为什么功率上不去 / 显示「已脱离接管」？</div>
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">观测预热</b>：插电前 <code>5s</code>（<code>FAS_WARMUP_NS</code>）为纯观测预热，零覆写电流，防止瞬态误判。</div>

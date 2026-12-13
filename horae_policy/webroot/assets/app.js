@@ -2842,7 +2842,6 @@ async function chgRefreshStatus() {
           $('svStopSocInput').value = s.sv_soc;
           if ($('svStopSocSlider') && Number(s.sv_soc) >= 50) $('svStopSocSlider').value = s.sv_soc;
         }
-        if ($('svBypassFullSwitch') && s.sv_full !== undefined) $('svBypassFullSwitch').checked = Number(s.sv_full) === 1;
         if ($('svBypassLedSwitch') && s.sv_led !== undefined) $('svBypassLedSwitch').checked = Number(s.sv_led) === 1;
         if ($('svBypassSmartSwitch') && s.sv_smart !== undefined) $('svBypassSmartSwitch').checked = Number(s.sv_smart) === 1;
         // HIDE_PROBE_MODE: 回显恒为 FAS，不再暴露设备可能残留的探进值
@@ -4083,7 +4082,7 @@ async function svoocTuneApplyCore(forceEnable, silent) {
     : 780;
   const bypassLed = $('svBypassLedSwitch')?.checked ? 1 : 0;
   const bypassSmart = $('svBypassSmartSwitch') ? ($('svBypassSmartSwitch').checked ? 1 : 0) : 1;
-  const bypassFull = $('svBypassFullSwitch') ? ($('svBypassFullSwitch').checked ? 1 : 0) : 0;
+  const bypassFull = 0;
   const debugLog = $('svDebugLogSwitch') ? ($('svDebugLogSwitch').checked ? 1 : 0) : 0;
   const fasLog = $('svFasLogSwitch') ? ($('svFasLogSwitch').checked ? 1 : 0) : 0;
   const relaxCurMax = 1;

@@ -226,7 +226,7 @@ EOF
     SV_KO_TAG="${_KTAG:-$_KVER}"
     if [ -f /data/adb/horae_policy/ko_good ]; then
         _kg_line=$(head -n 1 /data/adb/horae_policy/ko_good 2>/dev/null | tr -d '\r\n')
-        _kg_ko=$(printf '%s' "${_kg_line#*|}" | cut -d'|' -f1)
+        _kg_ko=$(printf '%s\n' "$_kg_line" | cut -d'|' -f2)
         _kg_dir="${_kg_ko%/svooc_tune.ko}"
         _kg_tag="${_kg_dir##*/}"
         case "$_kg_tag" in
@@ -265,7 +265,7 @@ EOF
         SV_AP="${AP_MAX_TEMP:-$SV_AP}"
         SV_LED="${BYPASS_LED:-$SV_LED}"
         SV_SMART="${BYPASS_SMART:-$SV_SMART}"
-        SV_FULL="${BYPASS_FULL:-$SV_FULL}"
+        SV_FULL="0"
         SV_DEBUG="${DEBUG_LOG:-$SV_DEBUG}"
         SV_FAS_LOG="${FAS_LOG_EN:-$SV_FAS_LOG}"
         SV_MODE="${CTRL_MODE:-$SV_MODE}"
@@ -346,10 +346,7 @@ EOF
                 SV_SMART=$(cat "$SVOOC_PARAM/bypass_smart_chg" 2>/dev/null | tr -d '\r\n ')
                 case "$SV_SMART" in Y|y|1) SV_SMART="1" ;; *) SV_SMART="0" ;; esac
             fi
-            if [ -r "$SVOOC_PARAM/bypass_full_limit" ]; then
-                SV_FULL=$(cat "$SVOOC_PARAM/bypass_full_limit" 2>/dev/null | tr -d '\r\n ')
-                case "$SV_FULL" in Y|y|1) SV_FULL="1" ;; *) SV_FULL="0" ;; esac
-            fi
+            SV_FULL="0"
             if [ -r "$SVOOC_PARAM/debug_log" ]; then
                 SV_DEBUG=$(cat "$SVOOC_PARAM/debug_log" 2>/dev/null | tr -d '\r\n ')
                 case "$SV_DEBUG" in Y|y|1) SV_DEBUG="1" ;; *) SV_DEBUG="0" ;; esac

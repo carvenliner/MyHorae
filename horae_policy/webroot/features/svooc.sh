@@ -134,7 +134,7 @@ svooc_insmod_auto() {
         _good_line=$(head -n 1 "$_GOOD_FILE" 2>/dev/null | tr -d '\r\n')
         case "$_good_line" in
             "${_KFULL}|"*)
-                _good_ko=$(printf '%s' "${_good_line#*|}" | cut -d'|' -f1)
+                _good_ko=$(printf '%s\n' "$_good_line" | cut -d'|' -f2)
                 svooc_try_one "$_good_ko" && return 0
                 ;;
         esac
@@ -365,7 +365,7 @@ EOF
         RELAX_CUR_MAX=1
     fi
     if [ -w "$SVOOC_PARAM/cfg" ]; then
-        _CFG_LINE="steps=$CFG_STEPS hold=$PROBE_HOLD_S hyst=$HYST_TEMP slope=$MAX_SLOPE safe=$MAX_SAFE_TEMP bmax=$BATT_MAX_TEMP cool=${COOL_HYST:-10} soc=$STOP_SOC ap=${AP_MAX_TEMP:-780} led=${BYPASS_LED:-1} smart=${BYPASS_SMART:-1} full=${BYPASS_FULL:-0} mode=${CTRL_MODE:-1} tgt=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} dbg=${DEBUG_LOG:-0} log_en=${FAS_LOG_EN:-0} rcur=${RELAX_CUR_MAX:-1}"
+        _CFG_LINE="steps=$CFG_STEPS hold=$PROBE_HOLD_S hyst=$HYST_TEMP slope=$MAX_SLOPE safe=$MAX_SAFE_TEMP bmax=$BATT_MAX_TEMP cool=${COOL_HYST:-10} soc=$STOP_SOC ap=${AP_MAX_TEMP:-780} led=${BYPASS_LED:-1} smart=${BYPASS_SMART:-1} mode=${CTRL_MODE:-1} tgt=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} dbg=${DEBUG_LOG:-0} log_en=${FAS_LOG_EN:-0} rcur=${RELAX_CUR_MAX:-1}"
         echo "$_CFG_LINE" > "$SVOOC_PARAM/cfg" || { echo "ERR: kernel cfg rejected"; exit 1; }
     else
         # 兼容旧版多节点内核模块
@@ -387,7 +387,7 @@ EOF
         [ -w "$SVOOC_PARAM/ap_max_temp" ] && echo "${AP_MAX_TEMP:-0}" > "$SVOOC_PARAM/ap_max_temp" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/bypass_led_on" ] && echo "${BYPASS_LED:-1}" > "$SVOOC_PARAM/bypass_led_on" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/bypass_smart_chg" ] && echo "${BYPASS_SMART:-1}" > "$SVOOC_PARAM/bypass_smart_chg" 2>/dev/null || true
-        [ -w "$SVOOC_PARAM/bypass_full_limit" ] && echo "${BYPASS_FULL:-0}" > "$SVOOC_PARAM/bypass_full_limit" 2>/dev/null || true
+        [ -w "$SVOOC_PARAM/bypass_full_limit" ] && echo "0" > "$SVOOC_PARAM/bypass_full_limit" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/ctrl_mode" ] && echo "${CTRL_MODE:-1}" > "$SVOOC_PARAM/ctrl_mode" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/target_temp" ] && echo "${TARGET_TEMP:-440}" > "$SVOOC_PARAM/target_temp" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/pid_profile" ] && echo "${PID_PROFILE:-2}" > "$SVOOC_PARAM/pid_profile" 2>/dev/null || true
@@ -499,7 +499,7 @@ STOP_SOC=$_SOC
 AP_MAX_TEMP=$_AP
 BYPASS_LED=$_LED
 BYPASS_SMART=$_SMART
-BYPASS_FULL=$_FULL
+BYPASS_FULL=0
 CTRL_MODE=$_MODE
 TARGET_TEMP=$_TARGET
 PID_PROFILE=$_PROF
