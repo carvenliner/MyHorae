@@ -2042,7 +2042,7 @@ async function createGlobalBackup() {
 
 async function deleteBackup(name) {
   if (!(await uiConfirm(`确认删除备份 [${name}]？`, '删除备份'))) return;
-  const r = await sh('del_backup', name);
+  const r = await sh('del_backup', q(name));
   toast('已删除备份: ' + name);
   await loadBackups();
 }
@@ -2084,7 +2084,7 @@ async function loadBackups() {
 
 async function restoreBackup(name) {
   if (!(await uiConfirm(`确认恢复全局备份 [${name}]？`, '恢复备份'))) return;
-  const r = await sh('restore', name);
+  const r = await sh('restore', q(name));
   toast('已恢复备份: ' + name);
   await refreshTelemetry();
   await reloadSource('current');
@@ -4077,8 +4077,10 @@ async function svoocTuneApplyCore(forceEnable, silent) {
   const battT = svReadDeci('svBattTempInput');
   const coolHyst = $('svCoolHystInput') ? svReadDeci('svCoolHystInput') : 10;
   const stopSoc = parseInt($('svStopSocInput')?.value, 10);
-  // 默认开启主板温区放行上限 78.0°C (780 = 0.1°C 口径)
-  const apMax = 780;
+  // 保留既有 AP_MAX_TEMP（默认 78.0°C = 780），避免在 WebUI 保存其他参数时静默覆写用户手改值
+  const apMax = (chgLastStatus && chgLastStatus.sv_ap !== undefined && Number.isFinite(Number(chgLastStatus.sv_ap)))
+    ? Number(chgLastStatus.sv_ap)
+    : 780;
   const bypassLed = $('svBypassLedSwitch')?.checked ? 1 : 0;
   const bypassSmart = $('svBypassSmartSwitch') ? ($('svBypassSmartSwitch').checked ? 1 : 0) : 1;
   const bypassFull = $('svBypassFullSwitch') ? ($('svBypassFullSwitch').checked ? 1 : 0) : 0;
@@ -4942,11 +4944,18 @@ async function chgRecRefresh() {
   await chgRecLoadSession(chgRecActiveSession);
 }
 
-async function chgRecLoadSession(name) {
+async function chgRecLoadSession(name, preserveView = false) {
   if (!name) return;
   const seq = ++chgRecLoadSeq;
-  const raw = await chgKsuExec(`sh "${CHG_CTL}" rec_read "${name}"`).catch(() => '');
+  const raw = await chgKsuExec(`sh "${CHG_CTL}" rec_read ${q(name)}`).catch(() => '');
   if (seq !== chgRecLoadSeq) return;
+  const prevLen = chgRecRows.length;
+  const prevLast = Math.max(0, prevLen - 1);
+  const wasZoomed = preserveView && prevLen > 1 && (chgRecViewStart > 0 || chgRecViewEnd < prevLast);
+  const wasFollowingTail = !preserveView || prevLen === 0 || chgRecSelectedIdx >= prevLast;
+  const prevStart = chgRecViewStart;
+  const prevEnd = chgRecViewEnd;
+  const prevSel = chgRecSelectedIdx;
   const lines = String(raw || '').trim().split('\n').filter(Boolean);
   const rows = [];
   for (let i = 0; i < lines.length; i++) {
@@ -4991,9 +5000,21 @@ async function chgRecLoadSession(name) {
     }
   }
   chgRecKeyIndices = keys;
-  chgRecViewStart = 0;
-  chgRecViewEnd = Math.max(0, rows.length - 1);
-  chgRecSelectedIdx = rows.length ? rows.length - 1 : -1;
+  const newLast = Math.max(0, rows.length - 1);
+  if (preserveView && rows.length > 0) {
+    if (wasZoomed) {
+      chgRecViewStart = Math.max(0, Math.min(prevStart, newLast));
+      chgRecViewEnd = Math.max(chgRecViewStart, Math.min(prevEnd, newLast));
+    } else {
+      chgRecViewStart = 0;
+      chgRecViewEnd = newLast;
+    }
+    chgRecSelectedIdx = wasFollowingTail ? newLast : Math.max(0, Math.min(prevSel, newLast));
+  } else {
+    chgRecViewStart = 0;
+    chgRecViewEnd = newLast;
+    chgRecSelectedIdx = rows.length ? newLast : -1;
+  }
   chgRecUpdateZoomLbl();
   chgRecUpdateSummary();
   chgRecRenderSvg();
@@ -5003,7 +5024,7 @@ async function chgRecLoadSession(name) {
 async function chgRecDeleteSession(name) {
   if (!name) return;
   if (!(await uiConfirm(`确认删除这条充电记录？\n${name}`, '删除充电记录'))) return;
-  await chgKsuExec(`sh "${CHG_CTL}" rec_del "${name}"`).catch(() => '');
+  await chgKsuExec(`sh "${CHG_CTL}" rec_del ${q(name)}`).catch(() => '');
   toast('已删除该条充电记录');
   if (chgRecActiveSession === name) chgRecActiveSession = '';
   await chgRecRefresh();
@@ -5466,7 +5487,7 @@ async function chgRecPollTick() {
       chgRecLastNewestSession = newest;
       chgRecUpdateMetaBar();
       chgRecRenderModalList();
-      await chgRecLoadSession(chgRecActiveSession);
+      await chgRecLoadSession(chgRecActiveSession, !hasNewSession && activeGrowing);
     }
   } finally {
     _chgRecPollBusy = false;

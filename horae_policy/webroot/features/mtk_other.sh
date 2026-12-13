@@ -37,7 +37,16 @@ votable_eff_str() {
 }
 
 fpsgo_read_val() {
-    [ -r "$1" ] && cat "$1" 2>/dev/null | tr -d '\r\n ' || echo "-1"
+    if [ -r "$1" ]; then
+        _fv=$(cat "$1" 2>/dev/null | tr -d '\r\n ')
+        case "$_fv" in
+            ""|*[!0-9-]*) echo "-1" ;;
+            -|?*-*) echo "-1" ;;
+            *) echo "$_fv" ;;
+        esac
+    else
+        echo "-1"
+    fi
 }
 
 votable_is_writable() {
@@ -248,9 +257,10 @@ cmd_other_status() {
         CL_DIS="true"
     fi
 
+    CL_PROP_ESC=$(printf '%s' "$CL_PROP" | tr '\r\n' '  ' | sed 's/\\/\\\\/g; s/"/\\"/g')
     printf '{"fpsgo_dir":%s,"fpsgo_temp_supported":%s,"thrm_temp_th":%s,"limit_temp":%s,"powerrl_supported":%s,"powerrl_enable":%s,"limit_cfreq":%s,"limit_rfreq":%s,"fpsgo_saved":%s,"cpulimit_prop":"%s","cpulimit_node_supported":%s,"cpulimit_node_val":%s,"cpulimit_disabled":%s}\n' \
         "$FBT_EXISTS" "$TEMP_SUP" "${THRM:--1}" "${LMT:--1}" "$PRL_SUP" "${PRL_EN:--1}" "${LMT_CF:--1}" "${LMT_RF:--1}" "$SAVED_FLAG" \
-        "$CL_PROP" "$CL_NODE_SUP" "${CL_NODE_VAL:--1}" "$CL_DIS"
+        "$CL_PROP_ESC" "$CL_NODE_SUP" "${CL_NODE_VAL:--1}" "$CL_DIS"
 }
 
 cmd_other_cpulimit_off() {

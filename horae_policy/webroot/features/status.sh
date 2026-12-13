@@ -202,7 +202,7 @@ EOF
     SV_BTEMP="480"
     SV_COOL="10"
     SV_SOC="80"
-    SV_AP="0"
+    SV_AP="780"
     SV_LED="1"
     SV_SMART="1"
     SV_FULL="0"
@@ -226,14 +226,31 @@ EOF
     SV_KO_TAG="${_KTAG:-$_KVER}"
     if [ -f /data/adb/horae_policy/ko_good ]; then
         _kg_line=$(head -n 1 /data/adb/horae_policy/ko_good 2>/dev/null | tr -d '\r\n')
-        _kg_ko="${_kg_line#*|}"
+        _kg_ko=$(printf '%s' "${_kg_line#*|}" | cut -d'|' -f1)
         _kg_dir="${_kg_ko%/svooc_tune.ko}"
         _kg_tag="${_kg_dir##*/}"
         case "$_kg_tag" in
             [0-9]*) SV_KO_TAG="$_kg_tag" ;;
         esac
     fi
-    [ -f "$SVOOC_KO" ] && SV_KO="true"
+    if [ -f "$SVOOC_KO" ]; then
+        SV_KO="true"
+    elif [ -n "${_KVER:-}" ] && [ -n "${MODDIR:-}" ] && [ -d "$MODDIR/tools/ko" ]; then
+        if [ "$_PSZ" = "16384" ]; then
+            for _ck in "$MODDIR/tools/ko/${_KVER}-16k"-*/svooc_tune.ko; do
+                [ -f "$_ck" ] && { SV_KO="true"; break; }
+            done
+        else
+            for _ck in "$MODDIR/tools/ko/${_KVER}"-*/svooc_tune.ko; do
+                [ -f "$_ck" ] || continue
+                case "$_ck" in
+                    */"${_KVER}-16k"/svooc_tune.ko|*/"${_KVER}-16k"-*/svooc_tune.ko) continue ;;
+                esac
+                SV_KO="true"
+                break
+            done
+        fi
+    fi
     if [ -f "$SVOOC_CONF" ]; then
         load_svooc_conf
         SV_EN="${ENABLE:-1}"
@@ -397,11 +414,12 @@ EOF
     SV_BTEMP=$(num_or "$SV_BTEMP" 480)
     SV_COOL=$(num_or "$SV_COOL" 10)
     SV_SOC=$(num_or "$SV_SOC" 80)
-    SV_AP=$(num_or "$SV_AP" 0)
+    SV_AP=$(num_or "$SV_AP" 780)
     SV_LED=$(num_or "$SV_LED" 1)
     SV_SMART=$(num_or "$SV_SMART" 1)
     SV_FULL=$(num_or "$SV_FULL" 0)
     SV_DEBUG=$(num_or "$SV_DEBUG" 0)
+    SV_FAS_LOG=$(num_or "$SV_FAS_LOG" 0)
     SV_RELAX=$(num_or "$SV_RELAX" 1)
     SV_MODE=$(num_or "$SV_MODE" 1)
     # HIDE_PROBE_MODE: 上报恒为 FAS，避免 sysfs 残留的探进值(0)流向前端
@@ -415,6 +433,8 @@ EOF
     SV_LIMIT_RSN=$(num_or "$SV_LIMIT_RSN" 0)
     SV_IEQ_MA=$(num_or "$SV_IEQ_MA" 0)
     SV_VP_OK=$(num_or "$SV_VP_OK" 0)
+    SV_ATT=$(num_or "$SV_ATT" 0)
+    SV_KP_OK=$(num_or "$SV_KP_OK" 0)
     SV_BYPASS=$(num_or "$SV_BYPASS" 0)
     case "${SV_FAULT:-0}" in
         0x[0-9a-fA-F]*|0X[0-9a-fA-F]*) SV_FAULT=$(printf '%d' "$SV_FAULT" 2>/dev/null || echo 0) ;;

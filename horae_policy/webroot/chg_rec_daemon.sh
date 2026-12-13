@@ -94,11 +94,10 @@ while true; do
     fi
 
     _soc=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null | tr -d '\r\n ')
-    _vbat=$(cat /sys/class/oplus_chg/battery/gauge_vbat 2>/dev/null | tr -d '\r\n ')
-    if [ -z "$_vbat" ] || [ "$_vbat" = "0" ]; then
-        _vraw=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null | tr -d '\r\n ')
-        _vbat=$(awk -v v="${_vraw:-0}" 'BEGIN{ v+=0; if (v>100000) v=int(v/1000); printf "%d", v }')
-    fi
+    _gv_raw=$(cat /sys/class/oplus_chg/battery/gauge_vbat 2>/dev/null | tr -d '\r\n ')
+    _vraw=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null | tr -d '\r\n ')
+    _gv=$(awk -v v="${_gv_raw:-0}" 'BEGIN{ v+=0; if (v>100000) v=int(v/1000); printf "%d", v }')
+    _vn=$(awk -v v="${_vraw:-0}" 'BEGIN{ v+=0; if (v>100000) v=int(v/1000); printf "%d", v }')
     _iraw=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null | tr -d '\r\n ')
     _ibat=$(awk -v i="${_iraw:-0}" 'BEGIN{ i+=0; if (i<0) i=-i; if (i>50000) i=int(i/1000); printf "%d", i }')
     _btemp=$(cat /sys/class/power_supply/battery/temp 2>/dev/null | tr -d '\r\n ')
@@ -129,6 +128,7 @@ while true; do
     _fas_ext=0
     _fas_lim=0
     _fas_out=0
+    _diag_dual=-1
     if [ -r "$DIAG_NODE" ]; then
         _fline=$(grep -m1 '^fas: ' "$DIAG_NODE" 2>/dev/null)
         for _tok in $_fline; do
@@ -138,11 +138,39 @@ while true; do
                 ext=*)  _fas_ext="${_tok#ext=}" ;;
                 lim=*)  _fas_lim="${_tok#lim=}" ;;
                 out=*)  _fas_out="${_tok#out=}" ;;
+                dual=*) _diag_dual="${_tok#dual=}" ;;
             esac
         done
     fi
 
-    _pwr=$(awk -v v="${_vbat:-0}" -v i="${_ibat:-0}" 'BEGIN{ printf "%.1f", (v+0)*(i+0)/1000000.0 }')
+    _is_dual=0
+    if [ "$_fas_en" = "1" ] && [ "$_diag_dual" = "1" ]; then
+        _is_dual=1
+    elif [ "${_vn:-0}" -gt 5500 ] 2>/dev/null; then
+        _is_dual=1
+    else
+        _vmax_d=$(awk -v v="$(cat /sys/class/power_supply/battery/voltage_max_design 2>/dev/null | tr -d '\r\n ')" 'BEGIN{ v+=0; if (v>100000) v=int(v/1000); printf "%d", v }')
+        _vmax_m=$(awk -v v="$(cat /sys/class/power_supply/battery/voltage_max 2>/dev/null | tr -d '\r\n ')" 'BEGIN{ v+=0; if (v>100000) v=int(v/1000); printf "%d", v }')
+        _sub_v=$(cat /sys/class/oplus_chg/battery/sub_gauge_vbat 2>/dev/null | tr -d '\r\n ')
+        if [ "${_vmax_d:-0}" -gt 5500 ] 2>/dev/null || [ "${_vmax_m:-0}" -gt 5500 ] 2>/dev/null || [ "${_sub_v:-0}" -gt 2500 ] 2>/dev/null; then
+            _is_dual=1
+        fi
+    fi
+
+    _raw_v="$_gv"
+    [ "${_raw_v:-0}" -le 0 ] 2>/dev/null && _raw_v="$_vn"
+    if [ "${_raw_v:-0}" -gt 5500 ] 2>/dev/null; then
+        _vbat=$(( _raw_v / 2 ))
+        _pack_v="$_raw_v"
+    elif [ "$_is_dual" = "1" ]; then
+        _vbat="$_raw_v"
+        _pack_v=$(( _raw_v * 2 ))
+    else
+        _vbat="$_raw_v"
+        _pack_v="$_raw_v"
+    fi
+
+    _pwr=$(awk -v v="${_pack_v:-0}" -v i="${_ibat:-0}" 'BEGIN{ printf "%.1f", (v+0)*(i+0)/1000000.0 }')
 
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$_ts" "${_soc:-0}" "${_vbat:-0}" "${_ibat:-0}" "$_pwr" "${_btemp:-0}" "${_stemp:-0}" \

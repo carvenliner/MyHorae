@@ -518,7 +518,7 @@ FAS_WIN_GAP_S=$FAS_WIN_GAP_S
 FAS_LOG_EN=$FAS_LOG_EN
 EOF
     mv -f "$SVOOC_CONF.tmp" "$SVOOC_CONF"
-    if [ -d "$SVOOC_PARAM" ] || [ -f "$SVOOC_KO" ]; then
+    if [ -d "$SVOOC_PARAM" ] || [ -f "$SVOOC_KO" ] || { [ -n "${MODDIR:-}" ] && [ -d "$MODDIR/tools/ko" ]; }; then
         cmd_svooc_tune_reload
     else
         echo "OK: saved $SVOOC_CONF (svooc_tune.ko not present yet)"
