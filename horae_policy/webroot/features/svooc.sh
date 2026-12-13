@@ -285,20 +285,20 @@ cmd_svooc_tune_reload() {
     PROBE_HOLD_S=12
     HYST_TEMP=10
     MAX_SLOPE=15
-    MAX_SAFE_TEMP=470
+    MAX_SAFE_TEMP=480
     BATT_MAX_TEMP=480
     COOL_HYST=10
     STOP_SOC=80
-    AP_MAX_TEMP=700
+    AP_MAX_TEMP=780
     BYPASS_LED=1
     BYPASS_SMART=1
-    BYPASS_FULL=1
+    BYPASS_FULL=0
     CTRL_MODE=1
     TARGET_TEMP=440
     PID_PROFILE=2
     PROTO_MODE=0
     DEBUG_LOG=0
-    RELAX_CUR_MAX=0
+    RELAX_CUR_MAX=1
     BOOST_PCT=25
     BOOST_MAX_A=25
     TZ_MAP="$SVOOC_TZ_MAP_DEFAULT"
@@ -320,19 +320,20 @@ CFG_STEPS="405:22,415:18,425:15,435:12"
 PROBE_HOLD_S=12
 HYST_TEMP=10
 MAX_SLOPE=15
-MAX_SAFE_TEMP=470
+MAX_SAFE_TEMP=480
 BATT_MAX_TEMP=480
 COOL_HYST=10
 STOP_SOC=80
-AP_MAX_TEMP=700
+AP_MAX_TEMP=780
 BYPASS_LED=1
 BYPASS_SMART=1
-BYPASS_FULL=1
+BYPASS_FULL=0
 CTRL_MODE=1
 TARGET_TEMP=440
 PID_PROFILE=2
 PROTO_MODE=0
 DEBUG_LOG=0
+RELAX_CUR_MAX=1
 TZ_MAP="ap_ntc:5:1,sys-therm-0:4:1,quiet-therm:4:1,xo-therm:4:1,board_temp:4:1,pm7550ba_tz:3:1,pm8550b_tz:3:1,pm8550_tz:3:1,pmk8550_tz:3:1,soc_max:2:0,mtktscpu:2:0"
 FAS_AP_GUARD_DELTA=100
 FAS_AP_GUARD_ABS=520
@@ -358,10 +359,13 @@ EOF
     if [ ! -d "$SVOOC_PARAM" ]; then
         svooc_insmod_auto || { echo "ERR: svooc_tune.ko 加载失败 -> ${SVOOC_LAST_ERR:-未知原因}"; exit 1; }
     fi
-    # HIDE_PROBE_MODE: 强制 FAS，忽略 conf 里可能残留的探进模式(0)
-    [ "${HIDE_PROBE_MODE:-1}" = "1" ] && CTRL_MODE=1
+    # HIDE_PROBE_MODE: 强制 FAS 且强制放宽原厂阶梯上限，忽略 conf 里可能残留的旧值(0)
+    if [ "${HIDE_PROBE_MODE:-1}" = "1" ]; then
+        CTRL_MODE=1
+        RELAX_CUR_MAX=1
+    fi
     if [ -w "$SVOOC_PARAM/cfg" ]; then
-        _CFG_LINE="steps=$CFG_STEPS hold=$PROBE_HOLD_S hyst=$HYST_TEMP slope=$MAX_SLOPE safe=$MAX_SAFE_TEMP bmax=$BATT_MAX_TEMP cool=${COOL_HYST:-10} soc=$STOP_SOC ap=${AP_MAX_TEMP:-700} led=${BYPASS_LED:-1} smart=${BYPASS_SMART:-1} full=${BYPASS_FULL:-1} mode=${CTRL_MODE:-1} tgt=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} dbg=${DEBUG_LOG:-0} log_en=${FAS_LOG_EN:-0} rcur=${RELAX_CUR_MAX:-0} bpct=${BOOST_PCT:-25} bma=${BOOST_MAX_A:-25}"
+        _CFG_LINE="steps=$CFG_STEPS hold=$PROBE_HOLD_S hyst=$HYST_TEMP slope=$MAX_SLOPE safe=$MAX_SAFE_TEMP bmax=$BATT_MAX_TEMP cool=${COOL_HYST:-10} soc=$STOP_SOC ap=${AP_MAX_TEMP:-780} led=${BYPASS_LED:-1} smart=${BYPASS_SMART:-1} full=${BYPASS_FULL:-0} mode=${CTRL_MODE:-1} tgt=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} dbg=${DEBUG_LOG:-0} log_en=${FAS_LOG_EN:-0} rcur=${RELAX_CUR_MAX:-1}"
         echo "$_CFG_LINE" > "$SVOOC_PARAM/cfg" || { echo "ERR: kernel cfg rejected"; exit 1; }
     else
         # 兼容旧版多节点内核模块
@@ -380,23 +384,21 @@ EOF
         echo "$BATT_MAX_TEMP" > "$SVOOC_PARAM/batt_max_temp" || { echo "ERR: write batt_max_temp failed"; exit 1; }
         [ -w "$SVOOC_PARAM/cool_hyst" ] && echo "${COOL_HYST:-10}" > "$SVOOC_PARAM/cool_hyst" 2>/dev/null || true
         echo "$STOP_SOC" > "$SVOOC_PARAM/stop_soc" || { echo "ERR: write stop_soc failed"; exit 1; }
-        [ -w "$SVOOC_PARAM/ap_max_temp" ] && echo "${AP_MAX_TEMP:-700}" > "$SVOOC_PARAM/ap_max_temp" 2>/dev/null || true
+        [ -w "$SVOOC_PARAM/ap_max_temp" ] && echo "${AP_MAX_TEMP:-0}" > "$SVOOC_PARAM/ap_max_temp" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/bypass_led_on" ] && echo "${BYPASS_LED:-1}" > "$SVOOC_PARAM/bypass_led_on" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/bypass_smart_chg" ] && echo "${BYPASS_SMART:-1}" > "$SVOOC_PARAM/bypass_smart_chg" 2>/dev/null || true
-        [ -w "$SVOOC_PARAM/bypass_full_limit" ] && echo "${BYPASS_FULL:-1}" > "$SVOOC_PARAM/bypass_full_limit" 2>/dev/null || true
+        [ -w "$SVOOC_PARAM/bypass_full_limit" ] && echo "${BYPASS_FULL:-0}" > "$SVOOC_PARAM/bypass_full_limit" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/ctrl_mode" ] && echo "${CTRL_MODE:-1}" > "$SVOOC_PARAM/ctrl_mode" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/target_temp" ] && echo "${TARGET_TEMP:-440}" > "$SVOOC_PARAM/target_temp" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/pid_profile" ] && echo "${PID_PROFILE:-2}" > "$SVOOC_PARAM/pid_profile" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/proto_mode" ] && echo "${PROTO_MODE:-0}" > "$SVOOC_PARAM/proto_mode" 2>/dev/null || true
         [ -w "$SVOOC_PARAM/debug_log" ] && echo "${DEBUG_LOG:-0}" > "$SVOOC_PARAM/debug_log" 2>/dev/null || true
-        [ -w "$SVOOC_PARAM/relax_cur_max" ] && echo "${RELAX_CUR_MAX:-0}" > "$SVOOC_PARAM/relax_cur_max" 2>/dev/null || true
-        [ -w "$SVOOC_PARAM/boost_pct" ] && echo "${BOOST_PCT:-25}" > "$SVOOC_PARAM/boost_pct" 2>/dev/null || true
-        [ -w "$SVOOC_PARAM/boost_max_a" ] && echo "${BOOST_MAX_A:-25}" > "$SVOOC_PARAM/boost_max_a" 2>/dev/null || true
+        [ -w "$SVOOC_PARAM/relax_cur_max" ] && echo "${RELAX_CUR_MAX:-1}" > "$SVOOC_PARAM/relax_cur_max" 2>/dev/null || true
         echo "1" > "$SVOOC_PARAM/reload" || { echo "ERR: kernel reload rejected"; exit 1; }
     fi
     echo "$ENABLE" > "$SVOOC_PARAM/enable" || { echo "ERR: write enable failed"; exit 1; }
     svooc_sync_proto_votables "$ENABLE" "${PROTO_MODE:-0}"
-    echo "OK: svooc_tune reloaded (enable=$ENABLE mode=${CTRL_MODE:-1} target=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} cool=${COOL_HYST:-10} stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-700})"
+    echo "OK: svooc_tune reloaded (enable=$ENABLE mode=${CTRL_MODE:-1} target=${TARGET_TEMP:-440} prof=${PID_PROFILE:-2} proto=${PROTO_MODE:-0} cool=${COOL_HYST:-10} stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-0})"
     echo "NOTE: TZ_MAP/FAS/FAS_LOG_EN 为加载时配置，修改后需重启设备（重新 insmod）才生效。"
     echo "NOTE: FAS 日志需 FAS_LOG_EN=1；手动查看: cat /sys/module/svooc_tune/parameters/fas_log（只读参数，无需落盘）。"
 }
@@ -434,28 +436,31 @@ cmd_svooc_tune_apply() {
     _HOLD="${4:-12}"
     _HYST="${5:-10}"
     _SLOPE="${6:-15}"
-    _SAFE="${7:-470}"
+    _SAFE="${7:-480}"
     _BTEMP="${8:-480}"
     _SOC="${9:-80}"
-    _AP="${10:-700}"
+    _AP="${10:-780}"
     _LED="${11:-1}"
     _SMART="${12:-1}"
-    _FULL="${13:-1}"
+    _FULL="${13:-0}"
     _COOL="${14:-10}"
     _MODE="${15:-1}"
     _TARGET="${16:-440}"
     _PROF="${17:-2}"
     _PMODE="${18:-0}"
     _DBG="${19:-0}"
-    _RELAX="${20:-0}"
+    _RELAX="${20:-1}"
     _FLOG="${21:-}"
     echo "$_EN" | grep -qE '^[01]$' || { echo "ERR: invalid enable"; exit 1; }
     echo "$_LED" | grep -qE '^[01]$' || { echo "ERR: invalid bypass_led"; exit 1; }
     echo "$_SMART" | grep -qE '^[01]$' || { echo "ERR: invalid bypass_smart"; exit 1; }
     echo "$_FULL" | grep -qE '^[01]$' || { echo "ERR: invalid bypass_full"; exit 1; }
     echo "$_MODE" | grep -qE '^[01]$' || { echo "ERR: invalid ctrl_mode"; exit 1; }
-    # HIDE_PROBE_MODE: 强制 FAS，前端即使传 0 也按 1 落盘
-    [ "${HIDE_PROBE_MODE:-1}" = "1" ] && _MODE=1
+    # HIDE_PROBE_MODE: 强制 FAS 且强制放宽原厂阶梯上限，前端即使传 0 也按 1 落盘
+    if [ "${HIDE_PROBE_MODE:-1}" = "1" ]; then
+        _MODE=1
+        _RELAX=1
+    fi
     echo "$_PROF" | grep -qE '^[012]$' || { echo "ERR: invalid pid_profile"; exit 1; }
     echo "$_PMODE" | grep -qE '^[0-4]$' || { echo "ERR: invalid proto_mode"; exit 1; }
     echo "$_DBG" | grep -qE '^[01]$' || { echo "ERR: invalid debug_log"; exit 1; }
@@ -467,14 +472,8 @@ cmd_svooc_tune_apply() {
     for _n in "$_HOLD" "$_HYST" "$_SLOPE" "$_SAFE" "$_BTEMP" "$_SOC" "$_AP" "$_COOL" "$_TARGET"; do
         echo "$_n" | grep -qE '^[0-9]+$' || { echo "ERR: non-numeric param"; exit 1; }
     done
-    [ "$_SAFE" -ge 350 ] && [ "$_SAFE" -le 500 ] || { echo "ERR: max_safe_temp out of range (350..500)"; exit 1; }
-    [ "$_BTEMP" -ge 380 ] && [ "$_BTEMP" -le 520 ] || { echo "ERR: batt_max_temp out of range (380..520)"; exit 1; }
-    [ "$_COOL" -ge 0 ] && [ "$_COOL" -le 100 ] || { echo "ERR: cool_hyst out of range (0..100)"; exit 1; }
-    [ "$_TARGET" -ge 350 ] && [ "$_TARGET" -le 470 ] || { echo "ERR: target_temp out of range (350..470)"; exit 1; }
-    [ "$_SOC" -ge 1 ] && [ "$_SOC" -le 100 ] || { echo "ERR: stop_soc out of range (1..100)"; exit 1; }
-    if [ "$_AP" -ne 0 ]; then
-        [ "$_AP" -ge 450 ] && [ "$_AP" -le 750 ] || { echo "ERR: ap_max_temp out of range (0 or 450..750)"; exit 1; }
-    fi
+    # 仅对高电量退回阈值做 1..80% 边界拦截；其余温度与滞回参数不设人工上下限，交由用户自主控制
+    [ "$_SOC" -ge 1 ] && [ "$_SOC" -le 80 ] || { echo "ERR: stop_soc out of range (1..80)"; exit 1; }
     # 加载时配置（TZ_MAP/FAS）不经过前端：先设定默认，再从旧 conf 读取用户手改值保留，避免部署时被冲掉。
     TZ_MAP="$SVOOC_TZ_MAP_DEFAULT"
     FAS_AP_GUARD_DELTA="$SVOOC_FAS_AP_GUARD_DELTA_DEFAULT"

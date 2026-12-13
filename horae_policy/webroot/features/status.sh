@@ -198,16 +198,17 @@ EOF
     SV_HOLD="12"
     SV_HYST="10"
     SV_SLOPE="15"
-    SV_SAFE="470"
+    SV_SAFE="480"
     SV_BTEMP="480"
     SV_COOL="10"
     SV_SOC="80"
-    SV_AP="700"
+    SV_AP="0"
     SV_LED="1"
     SV_SMART="1"
-    SV_FULL="1"
+    SV_FULL="0"
     SV_DEBUG="0"
     SV_FAS_LOG="0"
+    SV_RELAX="1"
     SV_MODE="1"
     SV_TARGET="440"
     SV_PROF="2"
@@ -254,6 +255,7 @@ EOF
         SV_TARGET="${TARGET_TEMP:-$SV_TARGET}"
         SV_PROF="${PID_PROFILE:-$SV_PROF}"
         SV_PROTO="${PROTO_MODE:-$SV_PROTO}"
+        SV_RELAX="${RELAX_CUR_MAX:-$SV_RELAX}"
     fi
     if [ -d "$SVOOC_PARAM" ]; then
         SV_LOADED="true"
@@ -262,6 +264,9 @@ EOF
         if [ -r "$SVOOC_PARAM/cfg" ]; then
             while IFS='=' read -r _ck _cv; do
                 case "$_ck" in
+                    safe) SV_SAFE="$_cv" ;;
+                    bmax) SV_BTEMP="$_cv" ;;
+                    soc) SV_SOC="$_cv" ;;
                     ap) SV_AP="$_cv" ;;
                     led) SV_LED="$_cv" ;;
                     smart) SV_SMART="$_cv" ;;
@@ -290,11 +295,28 @@ EOF
                             case "$_tok" in
                                 vp_ok=*) SV_VP_OK="${_tok#vp_ok=}" ;;
                                 att=*) SV_ATT="${_tok#att=}" ;;
+                                bypass=*) SV_BYPASS="${_tok#bypass=}" ;;
+                                fault=*) SV_FAULT="${_tok#fault=}" ;;
+                            esac
+                        done
+                        ;;
+                    "hw: "*)
+                        for _tok in $_dline; do
+                            case "$_tok" in
+                                wup=*) SV_WUP="${_tok#wup=}" ;;
+                                cur_max=*) _HW_MAX="${_tok#cur_max=}" ;;
+                                target=*) _HW_TGT="${_tok#target=}" ;;
+                                temp_curr=*) _HW_TEMP="${_tok#temp_curr=}" ;;
+                                full_lim=*) _HW_FULL="${_tok#full_lim=}" ;;
                             esac
                         done
                         ;;
                 esac
             done < "$SVOOC_PARAM/diag" 2>/dev/null
+            # dmesg 若被原厂 SVOOC_HEAD 刷满导致 vp_votes 为空，回退使用内核实时 hw: 快照
+            if [ -z "$VP_VOTES" ] && [ "${VOOC_ING:-0}" = "1" ] && [ "${_HW_MAX:-0}" -gt 0 ] 2>/dev/null; then
+                VP_VOTES="${_HW_MAX},${_HW_TGT:-0},${_HW_TEMP:-0},${_HW_FULL:-0}"
+            fi
         else
             if [ -r "$SVOOC_PARAM/ap_max_temp" ]; then
                 SV_AP=$(cat "$SVOOC_PARAM/ap_max_temp" 2>/dev/null | tr -d '\r\n ')
@@ -369,23 +391,23 @@ EOF
     SV_TEMP=$(num_or "$SV_TEMP" 0)
     SV_OUT=$(num_or "$SV_OUT" 0)
     SV_HOLD=$(num_or "$SV_HOLD" 12)
-    SV_HYST=$(num_or "$SV_HYST" 4)
+    SV_HYST=$(num_or "$SV_HYST" 10)
     SV_SLOPE=$(num_or "$SV_SLOPE" 15)
-    SV_SAFE=$(num_or "$SV_SAFE" 470)
-    SV_BTEMP=$(num_or "$SV_BTEMP" 470)
-    SV_COOL=$(num_or "$SV_COOL" 15)
+    SV_SAFE=$(num_or "$SV_SAFE" 480)
+    SV_BTEMP=$(num_or "$SV_BTEMP" 480)
+    SV_COOL=$(num_or "$SV_COOL" 10)
     SV_SOC=$(num_or "$SV_SOC" 80)
-    SV_AP=$(num_or "$SV_AP" 680)
-    SV_LED=$(num_or "$SV_LED" 0)
+    SV_AP=$(num_or "$SV_AP" 0)
+    SV_LED=$(num_or "$SV_LED" 1)
     SV_SMART=$(num_or "$SV_SMART" 1)
-    SV_FULL=$(num_or "$SV_FULL" 1)
-    SV_DEBUG=$(num_or "$SV_DEBUG" 1)
-    SV_RELAX=$(num_or "$SV_RELAX" 0)
+    SV_FULL=$(num_or "$SV_FULL" 0)
+    SV_DEBUG=$(num_or "$SV_DEBUG" 0)
+    SV_RELAX=$(num_or "$SV_RELAX" 1)
     SV_MODE=$(num_or "$SV_MODE" 1)
     # HIDE_PROBE_MODE: 上报恒为 FAS，避免 sysfs 残留的探进值(0)流向前端
     [ "${HIDE_PROBE_MODE:-1}" = "1" ] && SV_MODE=1
-    SV_TARGET=$(num_or "$SV_TARGET" 425)
-    SV_PROF=$(num_or "$SV_PROF" 1)
+    SV_TARGET=$(num_or "$SV_TARGET" 440)
+    SV_PROF=$(num_or "$SV_PROF" 2)
     SV_PROTO=$(num_or "$SV_PROTO" 0)
     SV_SLOPE_NOW=$(num_or "$SV_SLOPE_NOW" 0)
     SV_PWR_MW=$(num_or "$SV_PWR_MW" 0)
@@ -393,6 +415,12 @@ EOF
     SV_LIMIT_RSN=$(num_or "$SV_LIMIT_RSN" 0)
     SV_IEQ_MA=$(num_or "$SV_IEQ_MA" 0)
     SV_VP_OK=$(num_or "$SV_VP_OK" 0)
+    SV_BYPASS=$(num_or "$SV_BYPASS" 0)
+    case "${SV_FAULT:-0}" in
+        0x[0-9a-fA-F]*|0X[0-9a-fA-F]*) SV_FAULT=$(printf '%d' "$SV_FAULT" 2>/dev/null || echo 0) ;;
+    esac
+    SV_FAULT=$(num_or "$SV_FAULT" 0)
+    SV_WUP=$(num_or "$SV_WUP" 0)
 
     SHELL_TEMP=0
     if [ -r /proc/shell-temp ]; then
@@ -439,11 +467,11 @@ EOF
     SV_KVER=$(json_esc "$SV_KVER")
     SV_ERR=$(json_esc "$SV_ERR")
 
-    printf '{"pid":"%s","injected":%s,"temp":%s,"shell_temp":%s,"vbat":%s,"soc":%s,"chip_soc":%s,"cycle_count":%s,"curr":%s,"vbus":%s,"ibus":%s,"nego_pwr":%s,"cool_down":%s,"fast_type":%s,"usb_online":%s,"usb_type":"%s","usb_sub":"%s","vooc_eff":"%s","wired_eff":"%s","has_default":%s,"has_hyper":%s,"mtk_supported":%s,"mtk_pid":"%s","mtk_injected":%s,"mtk_chg_disabled":%s,"ap_ntc":%s,"mtk_cooler_state":%s,"votable_supported":%s,"votable_writable":%s,"cd_force_active":%s,"cd_force_val":%s,"cd_eff":"%s","chg_vname":"%s","chg_force_active":%s,"chg_force_val":%s,"chg_eff":"%s","vooc_ing":%s,"pps_ing":%s,"vp_votes":"%s","vot_src":"%s","vot_items":"%s","sv_ko":%s,"sv_loaded":%s,"sv_en":%s,"sv_ready":%s,"sv_min":%s,"sv_max":%s,"sv_smax":%s,"sv_idx":%s,"sv_temp":%s,"sv_out":%s,"sv_steps":"%s","sv_hold":%s,"sv_hyst":%s,"sv_slope":%s,"sv_safe":%s,"sv_btemp":%s,"sv_cool":%s,"sv_soc":%s,"sv_ap":%s,"sv_led":%s,"sv_smart":%s,"sv_full":%s,"sv_mode":%s,"sv_target_t":%s,"sv_pid_prof":%s,"sv_proto":%s,"sv_slope_now":%s,"sv_pwr_mw":%s,"sv_ext_heat":%s,"sv_limit_reason":%s,"sv_ieq_ma":%s,"sv_vp_ok":%s,"sv_ko_tag":"%s","sv_debug":%s,"sv_fas_log":%s,"sv_att":%s,"sv_relax":%s,"sv_kp_ok":%s,"sv_kver":"%s","sv_err":"%s"}\n' \
+    printf '{"pid":"%s","injected":%s,"temp":%s,"shell_temp":%s,"vbat":%s,"soc":%s,"chip_soc":%s,"cycle_count":%s,"curr":%s,"vbus":%s,"ibus":%s,"nego_pwr":%s,"cool_down":%s,"fast_type":%s,"usb_online":%s,"usb_type":"%s","usb_sub":"%s","vooc_eff":"%s","wired_eff":"%s","has_default":%s,"has_hyper":%s,"mtk_supported":%s,"mtk_pid":"%s","mtk_injected":%s,"mtk_chg_disabled":%s,"ap_ntc":%s,"mtk_cooler_state":%s,"votable_supported":%s,"votable_writable":%s,"cd_force_active":%s,"cd_force_val":%s,"cd_eff":"%s","chg_vname":"%s","chg_force_active":%s,"chg_force_val":%s,"chg_eff":"%s","vooc_ing":%s,"pps_ing":%s,"vp_votes":"%s","vot_src":"%s","vot_items":"%s","sv_ko":%s,"sv_loaded":%s,"sv_en":%s,"sv_ready":%s,"sv_min":%s,"sv_max":%s,"sv_smax":%s,"sv_idx":%s,"sv_temp":%s,"sv_out":%s,"sv_steps":"%s","sv_hold":%s,"sv_hyst":%s,"sv_slope":%s,"sv_safe":%s,"sv_btemp":%s,"sv_cool":%s,"sv_soc":%s,"sv_ap":%s,"sv_led":%s,"sv_smart":%s,"sv_full":%s,"sv_mode":%s,"sv_target_t":%s,"sv_pid_prof":%s,"sv_proto":%s,"sv_slope_now":%s,"sv_pwr_mw":%s,"sv_ext_heat":%s,"sv_limit_reason":%s,"sv_ieq_ma":%s,"sv_vp_ok":%s,"sv_ko_tag":"%s","sv_debug":%s,"sv_fas_log":%s,"sv_att":%s,"sv_relax":%s,"sv_kp_ok":%s,"sv_kver":"%s","sv_err":"%s","sv_bypass":%s,"sv_fault":%s,"sv_wup":%s}\n' \
         "$PID" "$INJECTED" "$TEMP" "$SHELL_TEMP" "$VBAT" "$SOC" "$CHIP_SOC" "$CYCLE_CNT" "$CURR" "$USB_VBUS" "$IBUS" "$NEGO_PWR" "$COOL" "$FAST" "$USB_ONLINE" "$USB_TYPE" "$USB_SUB" "$VOOC_EFF" "$WIRED_EFF" "$HAS_DEFAULT" "$HAS_HYPER" \
         "$MTK_SUP" "$MTK_PID" "$MTK_INJ" "$MTK_DIS" "$AP_NTC" "$MTK_COOL_STATE" \
         "$VOT_SUP" "$VOT_WR" "$CD_ACT" "$CD_VAL" "$CD_EFF" "$CHG_VNAME" "$CHG_VACT" "$CHG_VVAL" "$CHG_VEFF" \
         "$VOOC_ING" "$PPS_ING" "$VP_VOTES" "$VOT_ACTIVE_SRC" "$VOT_ITEMS" \
         "$SV_KO" "$SV_LOADED" "$SV_EN" "$SV_READY" "$SV_MIN" "$SV_MAX" "$SV_SMAX" "$SV_IDX" "$SV_TEMP" "$SV_OUT" \
-        "$SV_STEPS" "$SV_HOLD" "$SV_HYST" "$SV_SLOPE" "$SV_SAFE" "$SV_BTEMP" "$SV_COOL" "$SV_SOC" "$SV_AP" "$SV_LED" "$SV_SMART" "$SV_FULL" "$SV_MODE" "$SV_TARGET" "$SV_PROF" "$SV_PROTO" "$SV_SLOPE_NOW" "$SV_PWR_MW" "$SV_EXT_HEAT" "$SV_LIMIT_RSN" "$SV_IEQ_MA" "$SV_VP_OK" "$SV_KO_TAG" "$SV_DEBUG" "$SV_FAS_LOG" "$SV_ATT" "$SV_RELAX" "${SV_KP_OK:-0}" "$SV_KVER" "$SV_ERR"
+        "$SV_STEPS" "$SV_HOLD" "$SV_HYST" "$SV_SLOPE" "$SV_SAFE" "$SV_BTEMP" "$SV_COOL" "$SV_SOC" "$SV_AP" "$SV_LED" "$SV_SMART" "$SV_FULL" "$SV_MODE" "$SV_TARGET" "$SV_PROF" "$SV_PROTO" "$SV_SLOPE_NOW" "$SV_PWR_MW" "$SV_EXT_HEAT" "$SV_LIMIT_RSN" "$SV_IEQ_MA" "$SV_VP_OK" "$SV_KO_TAG" "$SV_DEBUG" "$SV_FAS_LOG" "$SV_ATT" "$SV_RELAX" "${SV_KP_OK:-0}" "$SV_KVER" "$SV_ERR" "$SV_BYPASS" "$SV_FAULT" "$SV_WUP"
 }

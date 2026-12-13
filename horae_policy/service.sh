@@ -47,6 +47,24 @@ if [ -f "$MODDIR/remove" ] || [ -f "$MODDIR/disable" ]; then
         echo 0 > /sys/module/svooc_tune/parameters/enable 2>/dev/null
     fi
     grep -q '^svooc_tune ' /proc/modules 2>/dev/null && rmmod svooc_tune 2>/dev/null
+    # 停服前核对 /proc/<pid>/cmdline 确认进程身份，且仅在确认退出后清理 chg_rec.pid（保留 chg_rec.lock 防止 flock inode 竞态）
+    if [ -f /data/adb/horae_policy/chg_rec.pid ]; then
+        _rpid=$(cat /data/adb/horae_policy/chg_rec.pid 2>/dev/null | tr -d '\r\n ')
+        case "$_rpid" in
+            ''|*[!0-9]*) _rpid="" ;;
+        esac
+        if [ -n "$_rpid" ] && [ -r "/proc/$_rpid/cmdline" ]; then
+            _rcmd=$(tr '\0' ' ' < "/proc/$_rpid/cmdline" 2>/dev/null)
+            case "$_rcmd" in
+                *chg_rec*)
+                    kill "$_rpid" 2>/dev/null
+                    sleep 0.2
+                    kill -0 "$_rpid" 2>/dev/null && kill -9 "$_rpid" 2>/dev/null
+                    ;;
+            esac
+        fi
+        rm -f /data/adb/horae_policy/chg_rec.pid 2>/dev/null
+    fi
     exit 0
 fi
 
@@ -119,4 +137,19 @@ fi
 # 开机加载 SVOOC 探进提速内核模块并应用 /data/adb/horae_policy/svooc_tune.conf（零后台进程）
 if [ -f "$MODDIR/tools/svooc_tune.ko" ] || [ -d "$MODDIR/tools/ko" ]; then
     sh "$MODDIR/webroot/chg_ctl.sh" svooc_tune_reload >/dev/null 2>&1
+fi
+
+# 启动充电曲线与 FAS 决策守护记录进程（若未手动关闭）
+_REC_EN=1
+if [ -f /data/adb/horae_policy/chg_rec.conf ]; then
+    while IFS='=' read -r _rk _rv; do
+        [ "$_rk" = "REC_ENABLE" ] && [ "$(printf '%s' "$_rv" | tr -d '\r\n ')" = "0" ] && _REC_EN=0
+    done < /data/adb/horae_policy/chg_rec.conf
+fi
+if [ "$_REC_EN" = "1" ]; then
+    if [ -x "$MODDIR/tools/chg_rec" ]; then
+        nohup "$MODDIR/tools/chg_rec" >/dev/null 2>&1 &
+    elif [ -f "$MODDIR/webroot/chg_rec_daemon.sh" ]; then
+        nohup sh "$MODDIR/webroot/chg_rec_daemon.sh" >/dev/null 2>&1 &
+    fi
 fi

@@ -26,7 +26,7 @@
    - **独立投票器开关与防退快充**：支持绕过亮屏限流（`LED_ON_VOTER`）、智能/夜间慢充（`BCC_VOTER` / `SLOW_CHG_VOTER`），并在安全范围内拦截 `VOOC_DISABLE` / `VOOC_NOT_ALLOW` 防止微热退快充。
 5. **低痕内核架构与实时充电仪表盘**
    - 全面移除旧版 `ptrace` 注入器（`chg_inject`/`libchg_hook.so`）与 `sepolicy.rule`，天玑 `ap_ntc` 与高通主板温区充电期放行统一由 `svooc_tune.ko` 接管。
-   - `/sys/module/svooc_tune/parameters/` 精简为 4 个仅 root 可读写的节点（`enable`/`cfg` `0600`、`diag`/`fas_log` `0400`），拔电或关闭时自动卸载全部 kprobe 探针，调试日志默认关闭并可在系统设置页随时热开关。
+   - `/sys/module/svooc_tune/parameters/` 精简为 4 个仅 root 可读写的节点（`enable`/`cfg` `0600`、`diag`/`fas_log` `0400`），未充电关闭或拔电稳定后自动卸载全部 kprobe 探针（充电中途关闭立即旁路透传、拔电后再卸载以防打断快充通信），调试日志默认关闭并可在系统设置页随时热开关。
    - 实时充电状态采用三层极简仪表盘（Hero 功率、电池电流 vs 充电器电流、协商功率/协议、限流明细与独立 KO 状态徽标）。
 6. **模块化安全架构、一键诊断与资源所有权卸载**
    - WebUI 三层分离（`index.html` + `assets/styles.css` + `assets/app.js`），支持 `/internal/insets.css` 沉浸式状态栏与后台任务不中断部署。

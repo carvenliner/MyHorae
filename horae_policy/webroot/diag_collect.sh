@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # ============================================================
 # MyHorae 真机自动诊断测试与日志提取工具
-# 用法: sh /data/adb/modules/horae_policy/webroot/diag_collect.sh [输出路径.log]
+# 用法: sh /data/adb/modules/horae_policy/webroot/diag_collect.sh [输出目录或输出路径.log]
 # 说明: 全程只读检测，不修改任何系统/用户配置；FAS 内存日志直接读取只读模块参数
 #       /sys/module/svooc_tune/parameters/fas_log（旧版内核回退读 fas_capture.log），汇总为单个 .log 并打包。
 # ============================================================
@@ -17,9 +17,21 @@ fi
 STATE_DIR="/data/adb/horae_policy"
 TS=$(date '+%Y%m%d_%H%M%S' 2>/dev/null || echo "unknown")
 
-# 确定最终输出 .log 路径
+# 确定最终输出 .log 路径（支持传目录或完整 .log/.txt 路径；默认导出至用户根目录）
 if [ -n "$1" ]; then
-    OUT_LOG="$1"
+    _arg_out="${1%/}"
+    case "$_arg_out" in
+        *.log|*.txt)
+            mkdir -p "$(dirname "$_arg_out")" 2>/dev/null || true
+            OUT_LOG="$_arg_out"
+            ;;
+        *)
+            mkdir -p "$_arg_out" 2>/dev/null || true
+            OUT_LOG="${_arg_out}/horae_diag_${TS}.log"
+            ;;
+    esac
+elif [ -d "/storage/emulated/0" ] && [ -w "/storage/emulated/0" ]; then
+    OUT_LOG="/storage/emulated/0/horae_diag_${TS}.log"
 elif [ -d "/storage/emulated/0/Download" ] && [ -w "/storage/emulated/0/Download" ]; then
     OUT_LOG="/storage/emulated/0/Download/horae_diag_${TS}.log"
 elif [ -d "$STATE_DIR" ] && [ -w "$STATE_DIR" ]; then
@@ -480,7 +492,7 @@ sec "6. CHARGING, THERMAL & VOTABLE SNAPSHOT"
         fi
     done
     echo "--- horae / charger / thermal processes ---"
-    ps -A 2>/dev/null | grep -iE 'horae|oplus_chg|charger|thermal_core' | grep -v grep || true
+    ps -A 2>/dev/null | grep -iE 'horae|oplus_chg|charger|thermal_core|chg_rec' | grep -v grep || true
     echo "--- all thermal zones (type | temp | in cfg_tz_map?) ---"
     _cur_map=$(read_node "$SVOOC_PARAM/cfg_tz_map" 2>/dev/null)
     [ "$_cur_map" = "<N/A>" ] && [ -r "$SVOOC_PARAM/cfg" ] && _cur_map=$(sed -n "s/^tz_map=//p" "$SVOOC_PARAM/cfg" 2>/dev/null | head -n 1)
@@ -520,6 +532,21 @@ sec "7. PERSISTENCE, OWNERSHIP & OPLUS_LIB"
     [ -f "$STATE_DIR/svooc_tune.conf" ] && cat "$STATE_DIR/svooc_tune.conf" 2>/dev/null || echo "<missing>"
     echo "--- ownership.list ---"
     [ -f "$STATE_DIR/ownership.list" ] && cat "$STATE_DIR/ownership.list" 2>/dev/null || echo "<missing>"
+    echo "--- chg_rec daemon & logs ---"
+    sh "$MODDIR/webroot/chg_ctl.sh" rec_status 2>&1 || true
+    [ -f "$STATE_DIR/chg_rec.conf" ] && echo "conf: $(tr '\n' ' ' < "$STATE_DIR/chg_rec.conf" 2>/dev/null)" || echo "conf: <missing>"
+    [ -f "$STATE_DIR/chg_rec.lock" ] && echo "lock: present" || echo "lock: <missing>"
+    if [ -f "$STATE_DIR/chg_rec.pid" ]; then
+        _dpid=$(cat "$STATE_DIR/chg_rec.pid" 2>/dev/null | tr -d '\r\n ')
+        _dcmd="<not running>"
+        [ -n "$_dpid" ] && [ -r "/proc/$_dpid/cmdline" ] && _dcmd=$(tr '\0' ' ' < "/proc/$_dpid/cmdline" 2>/dev/null)
+        echo "pid_file: $_dpid  cmdline: $_dcmd"
+    else
+        echo "pid_file: <missing>"
+    fi
+    _rl_cnt=$(ls -1 "$STATE_DIR/chg_logs"/session_*.tsv 2>/dev/null | wc -l | tr -d ' ')
+    _rl_new=$(ls -1t "$STATE_DIR/chg_logs"/session_*.tsv 2>/dev/null | head -n 1)
+    echo "chg_logs: count=${_rl_cnt:-0} latest=${_rl_new##*/}"
     echo "--- /data/oplus_lib ---"
     ls -laZ /data/oplus_lib 2>/dev/null || ls -la /data/oplus_lib 2>/dev/null || echo "<missing>"
     [ -f "$STATE_DIR/svooc_tune.conf" ] && bundle_copy "$STATE_DIR/svooc_tune.conf" "current/svooc_tune.conf" >/dev/null 2>&1 || true

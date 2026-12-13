@@ -16,15 +16,13 @@ chmod 0644 "$OVL" 2>/dev/null
 rm -f "$OVL" \
       "$OPLUS_LIB_DIR/chg_inject" \
       "$OPLUS_LIB_DIR/libchg_hook.so" 2>/dev/null
+# 严格遵循所有权原则：仅在存在 ownership.list 时清理明确登记的旧版遗留文件，绝不在清单缺失时盲删既有曲线
 if [ -f "$WORK/ownership.list" ]; then
     while IFS= read -r _owned || [ -n "$_owned" ]; do
         case "$_owned" in
             "$OPLUS_LIB_DIR"/charging_*.txt) rm -f "$_owned" 2>/dev/null ;;
         esac
     done < "$WORK/ownership.list"
-else
-    rm -f "$OPLUS_LIB_DIR/charging_thermal_config_default.txt" \
-          "$OPLUS_LIB_DIR/charging_hyper_mode_config.txt" 2>/dev/null
 fi
 rm -rf "$MTK_CUSTOM_DIR" 2>/dev/null
 
@@ -46,6 +44,23 @@ setprop persist.vendor.enable.cpulimit true 2>/dev/null
 [ -e /proc/game_opt/disable_cpufreq_limit ] && echo 0 > /proc/game_opt/disable_cpufreq_limit 2>/dev/null
 [ -w /sys/module/svooc_tune/parameters/enable ] && echo 0 > /sys/module/svooc_tune/parameters/enable 2>/dev/null
 grep -q '^svooc_tune ' /proc/modules 2>/dev/null && rmmod svooc_tune 2>/dev/null
+# 停服前核对 /proc/<pid>/cmdline 确认进程身份，防止 PID 复用误杀无关进程
+if [ -f "$WORK/chg_rec.pid" ]; then
+    _rpid=$(cat "$WORK/chg_rec.pid" 2>/dev/null | tr -d '\r\n ')
+    case "$_rpid" in
+        ''|*[!0-9]*) _rpid="" ;;
+    esac
+    if [ -n "$_rpid" ] && [ -r "/proc/$_rpid/cmdline" ]; then
+        _rcmd=$(tr '\0' ' ' < "/proc/$_rpid/cmdline" 2>/dev/null)
+        case "$_rcmd" in
+            *chg_rec*)
+                kill "$_rpid" 2>/dev/null
+                sleep 0.2
+                kill -0 "$_rpid" 2>/dev/null && kill -9 "$_rpid" 2>/dev/null
+                ;;
+        esac
+    fi
+fi
 rm -rf "$WORK" 2>/dev/null
 
 # 3. 恢复原厂温控与充电服务状态并重载配置

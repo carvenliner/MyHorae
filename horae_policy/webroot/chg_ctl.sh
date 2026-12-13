@@ -32,7 +32,7 @@ SVOOC_CONF="/data/adb/horae_policy/svooc_tune.conf"
 SVOOC_PARAM="/sys/module/svooc_tune/parameters"
 
 FEATURE_DIR="$SCRIPT_DIR/features"
-for _mod in charge_curve.sh svooc.sh mtk_other.sh status.sh; do
+for _mod in charge_curve.sh svooc.sh mtk_other.sh status.sh recorder.sh; do
     [ -f "$FEATURE_DIR/$_mod" ] && . "$FEATURE_DIR/$_mod"
 done
 
@@ -60,6 +60,12 @@ svooc_tune_reload)    cmd_svooc_tune_reload "$@" ;;
 svooc_tune_apply)     cmd_svooc_tune_apply "$@" ;;
 svooc_tune_set_log)   cmd_svooc_tune_set_log "$@" ;;
 sys_wallpaper)        cmd_sys_wallpaper "$@" ;;
+rec_status)           cmd_rec_status "$@" ;;
+rec_toggle)           cmd_rec_toggle "$@" ;;
+rec_list)             cmd_rec_list "$@" ;;
+rec_read)             cmd_rec_read "$@" ;;
+rec_del)              cmd_rec_del "$@" ;;
+rec_clear)            cmd_rec_clear "$@" ;;
 diag)                 shift; exec sh "$SCRIPT_DIR/diag_collect.sh" "$@" ;;
 *)
     echo "Usage: $0 {status|read|save|restore|inject|enable|disable|reload|mtk_disable|mtk_enable|votable_cooldown_off|votable_cooldown_on|votable_curr_set|votable_curr_off|other_status|other_cpulimit_off|other_cpulimit_on|other_apply_fpsgo|other_reset_fpsgo|svooc_tune_reload|svooc_tune_apply|svooc_tune_set_log|sys_wallpaper|diag}"

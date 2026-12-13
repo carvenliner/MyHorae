@@ -320,6 +320,11 @@ do_backup_global() {
     if [ -f "$WORK/svooc_tune.conf" ]; then
         cp -f "$WORK/svooc_tune.conf" "$_dir/svooc_tune.conf" && _cnt=$((_cnt + 1))
     fi
+    for _cf in charging_hyper_mode_config.txt charging_thermal_config_default.txt; do
+        if [ -f "$WORK/curves/$_cf" ]; then
+            cp -f "$WORK/curves/$_cf" "$_dir/$_cf" && _cnt=$((_cnt + 1))
+        fi
+    done
     for _ext in votable_cooldown_off votable_curr_override cpulimit_disabled fpsgo_temp.conf; do
         if [ -f "$WORK/$_ext" ]; then
             cp -f "$WORK/$_ext" "$_dir/$_ext" && _cnt=$((_cnt + 1))
@@ -341,26 +346,14 @@ do_backups() {
         _bs=$(du -sb "$d" 2>/dev/null | awk '{print $1}')
         [ -z "$_bs" ] && _bs=0
         _bt=$(date -r "$d" "+%Y-%m-%d %H:%M:%S" 2>/dev/null)
-        _tags=""
-        [ -f "$d/horae.conf" ] && _tags="Horae"
-        if [ -f "$d/svooc_tune.conf" ]; then
-            [ -n "$_tags" ] && _tags="$_tags+内核控温" || _tags="内核控温"
-        fi
-        if [ -f "$d/votable_cooldown_off" ] || [ -f "$d/votable_curr_override" ] || [ -f "$d/cpulimit_disabled" ] || [ -f "$d/fpsgo_temp.conf" ]; then
-            [ -n "$_tags" ] && _tags="$_tags+扩展项" || _tags="扩展项"
-        fi
-        if [ -f "$d/charging_hyper_mode_config.txt" ] || [ -f "$d/charging_thermal_config_default.txt" ]; then
-            [ -n "$_tags" ] && _tags="$_tags+旧曲线" || _tags="旧曲线"
-        fi
-        [ -z "$_tags" ] && _tags="空快照"
-        echo "$_bn|$_bs|$_bt|$_tags"
+        echo "$_bn|$_bs|$_bt"
     done
     for b in $(ls -1t "$WORK"/backup_*.bin 2>/dev/null); do
         [ -f "$b" ] || continue
         _bn=$(basename "$b")
         _bs=$(stat -c %s "$b" 2>/dev/null)
         _bt=$(date -r "$b" "+%Y-%m-%d %H:%M:%S" 2>/dev/null)
-        echo "$_bn|$_bs|$_bt|Horae(旧)"
+        echo "$_bn|$_bs|$_bt"
     done
 }
 

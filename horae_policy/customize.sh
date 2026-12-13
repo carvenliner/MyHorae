@@ -34,7 +34,7 @@ ilog "model=$(getprop ro.product.model 2>/dev/null) platform=$(getprop ro.board.
 sync 2>/dev/null || true
 
 # 2. 设置可执行权限
-for _bin in horae_crypt ko_probe; do
+for _bin in horae_crypt ko_probe chg_rec; do
     if [ -f "$MODPATH/tools/$_bin" ]; then
         chmod 755 "$MODPATH/tools/$_bin"
         chown root:root "$MODPATH/tools/$_bin" 2>/dev/null
@@ -45,6 +45,11 @@ chmod 755 "$MODPATH/webroot/"*.sh 2>/dev/null
 [ -d "$MODPATH/webroot/features" ] && chmod 755 "$MODPATH/webroot/features/"*.sh 2>/dev/null
 [ -f "$MODPATH/service.sh" ] && chmod 755 "$MODPATH/service.sh"
 [ -f "$MODPATH/uninstall.sh" ] && chmod 755 "$MODPATH/uninstall.sh"
+if [ -f "$MODPATH/hot_reload.sh" ]; then
+    chmod 755 "$MODPATH/hot_reload.sh"
+    cp -f "$MODPATH/hot_reload.sh" "$STATE_DIR/hot_reload.sh" 2>/dev/null
+    chmod 755 "$STATE_DIR/hot_reload.sh" 2>/dev/null
+fi
 
 # 3. 运行 FIPS-197 AES-128-CBC 加解密引擎自检
 if [ -x "$MODPATH/tools/horae_crypt" ]; then
@@ -99,6 +104,20 @@ if [ -n "$_OLD_CHG_PID" ] && grep -q "chg_hook" "/proc/$_OLD_CHG_PID/maps" 2>/de
     ui_print "- 安全关闭旧版充电 HAL 注入，重启原厂充电服务..."
     kill "$_OLD_CHG_PID" 2>/dev/null
     ilog "restarted legacy injected charger pid=$_OLD_CHG_PID"
+fi
+
+# 4.5 默认清除旧版/用户自定义 UI 充电控制配置（重启后按新版默认值重新生成，保留 Horae 温控策略与充电记录）
+_CLEARED_CHG_CFG=""
+for _cf in svooc_tune.conf votable_cooldown_off votable_curr_override; do
+    if [ -f "$STATE_DIR/$_cf" ]; then
+        rm -f "$STATE_DIR/$_cf" 2>/dev/null
+        _CLEARED_CHG_CFG="${_CLEARED_CHG_CFG:+$_CLEARED_CHG_CFG }$_cf"
+    fi
+done
+if [ -n "$_CLEARED_CHG_CFG" ]; then
+    ui_print "- 已默认清除旧的 UI 充电控制配置: $_CLEARED_CHG_CFG（重启后将应用新版默认参数）"
+    ilog "cleared previous UI charging config: $_CLEARED_CHG_CFG"
+    sync 2>/dev/null || true
 fi
 
 # 5. 纯用户态只读预检本机 oplus_chg_v2.ko 偏移清单（零 insmod，全部匹配才放行 svooc_tune.ko）

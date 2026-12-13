@@ -433,7 +433,7 @@
         </label>
       </div>
 
-      <div class="ctrl-row" style="padding-bottom:2px">
+      <div class="ctrl-row">
         <div class="ctrl-meta">
           <div class="ctrl-title">FAS 内存环日志 (fas_log)</div>
           <div class="ctrl-sub">记录决策明细到内存环供诊断导出，不落盘，默认关闭</div>
@@ -442,6 +442,23 @@
           <input type="checkbox" id="svFasLogSwitch" onchange="sysToggleSvLog('fas', this.checked)">
           <span class="md-switch-track"><span class="md-switch-thumb"></span></span>
         </label>
+      </div>
+
+      <div class="ctrl-row-stack" style="padding-bottom:2px">
+        <div class="ctrl-meta">
+          <div class="ctrl-title">导出日志</div>
+          <div class="ctrl-sub">汇总系统/温控/充电状态与 FAS 内存日志，默认导出至用户根目录</div>
+        </div>
+        <div style="display:flex;gap:8px;width:100%;align-items:center">
+          <select id="diagExportDirSelect" class="sel" style="flex:1;min-width:0" onchange="onDiagExportDirChange()">
+            <option value="/storage/emulated/0">用户根目录 (/storage/emulated/0)</option>
+            <option value="/storage/emulated/0/Download">下载目录 (Download)</option>
+            <option value="/storage/emulated/0/Documents">文档目录 (Documents)</option>
+            <option value="__custom__">自定义目录...</option>
+          </select>
+          <button class="sm tonal-primary" id="btnDiagCollect" style="flex-shrink:0" onclick="runDiagCollect()">导出日志</button>
+        </div>
+        <input type="text" id="diagExportDirCustom" class="num-input" style="display:none;width:100%;text-align:left;padding:6px 10px;font-size:12px" placeholder="/storage/emulated/0/..." onchange="saveDiagExportDir()">
       </div>
     </div>
 
@@ -481,40 +498,6 @@
       </div>
       <div id="backupList" style="font-size:12px;color:var(--md-on-surface-variant)">加载中...</div>
     </div>
-
-    <details class="md-card sys-fold">
-      <summary>
-        <div class="ctrl-meta">
-          <div class="card-title" style="font-size:14.5px">Horae JSON 源码编辑</div>
-          <div class="ctrl-sub">高级开发者选项 · 直接编辑原始策略 JSON</div>
-        </div>
-        <svg class="fold-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-      </summary>
-      <div class="sys-fold-body">
-        <div style="display:flex;justify-content:flex-end;gap:6px;margin-bottom:8px">
-          <button class="sm" onclick="syncJsonEditor()">从界面同步</button>
-          <button class="sm tonal-primary" onclick="applyJsonEditorToUi()">应用至界面</button>
-        </div>
-        <textarea id="rawJsonArea" class="json-editor" spellcheck="false"></textarea>
-      </div>
-    </details>
-
-    <details class="md-card sys-fold">
-      <summary>
-        <div class="ctrl-meta">
-          <div class="card-title" style="font-size:14.5px">终端输出与加密自检</div>
-          <div class="ctrl-sub">查看命令执行日志与 FIPS-197 加解密校验</div>
-        </div>
-        <svg class="fold-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-      </summary>
-      <div class="sys-fold-body">
-        <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <button class="sm tonal-primary" id="btnDiagCollect" onclick="runDiagCollect()">一键诊断并导出压缩包</button>
-          <button class="sm" onclick="runSelftest()">FIPS-197 自检</button>
-        </div>
-        <pre id="outLog" class="log-box">就绪</pre>
-      </div>
-    </details>
   </div>
 
   <!-- ==================== 分区 3: 充电控制 (svooc_tune.ko) ==================== -->
@@ -540,13 +523,12 @@
               <span>双电芯</span>
             </label>
           </div>
-          <div class="chg-hero-sub" id="chgHeroSub">电池电流 <span id="chgMCurr">-- A</span></div>
+          <div class="chg-hero-sub" id="chgHeroSub">电池电流 <span id="chgMCurr">-- A</span> · <span id="chgMVbat">--V</span></div>
           <div class="chg-hero-sub" id="chgMIbus" style="margin-top:2px;display:none"></div>
         </div>
         <div class="chg-hero-side">
           <div class="chg-hero-soc" id="chgMSoc" title="系统状态栏 UI 电量">--%</div>
           <div class="chg-hero-vbat" id="chgMChipSoc" style="display:none;font-size:11px;opacity:.82" title="电量计原始芯片电量 (chip_soc)">真实 --%</div>
-          <div class="chg-hero-vbat" id="chgMVbat">-- V</div>
         </div>
       </div>
 
@@ -574,7 +556,7 @@
       </div>
       <div class="telemetry-grid chg-voter-row" id="chgVoterRow" style="grid-template-columns:repeat(4,1fr);margin-top:0">
         <div class="tele-cell">
-          <div class="tele-label">DTBO曲线</div>
+          <div class="tele-label">阶梯曲线</div>
           <div class="tele-val">--</div>
         </div>
         <div class="tele-cell">
@@ -586,7 +568,7 @@
           <div class="tele-val">--</div>
         </div>
         <div class="tele-cell">
-          <div class="tele-label">满电限流</div>
+          <div class="tele-label">高压限流(电池)</div>
           <div class="tele-val">--</div>
         </div>
       </div>
@@ -618,7 +600,7 @@
             </div>
           </div>
           <label class="md-switch" title="切换后点击右下角「部署」生效（不改截止电压与老化策略）">
-            <input type="checkbox" id="svoocTuneSwitch" onchange="chgMarkPending()">
+            <input type="checkbox" id="svoocTuneSwitch" onchange="chgImmediateSwitchApply()">
             <span class="md-switch-track"><span class="md-switch-thumb"></span></span>
           </label>
         </div>
@@ -635,12 +617,20 @@
               <div class="slider-top" style="gap:8px">
                 <span style="font-size:12px;color:var(--md-on-surface)" title="有拟合壳温时按壳温+电芯+主板三通道融合；无拟合壳温时自动按电芯+主板双通道控温">目标控温</span>
                 <div style="display:flex;align-items:center;gap:4px">
-                  <input type="number" id="svTargetTempInput" class="num-input" style="width:62px;padding:2px 6px" value="44.0" min="35" max="47" step="0.1" oninput="svSyncCutoffSlider('svTargetTempSlider','svTargetTempInput',this.value,false)">
+                  <input type="number" id="svTargetTempInput" class="num-input" style="width:62px;padding:2px 6px" value="44.0" step="0.1" oninput="svSyncCutoffSlider('svTargetTempSlider','svTargetTempInput',this.value,false)">
                   <span style="font-size:11.5px;color:var(--md-on-surface-variant)">°C</span>
                 </div>
               </div>
               <input type="range" id="svTargetTempSlider" class="md-slider" min="35" max="47" step="0.5" value="44" oninput="svSyncCutoffSlider('svTargetTempSlider','svTargetTempInput',this.value,true)">
-              <div class="slider-ticks slider-ticks-3"><span>35°C (凉爽)</span><span>41°C</span><span>47°C (极限)</span></div>
+              <div class="slider-ticks slider-ticks-3"><span>35°C</span><span>43°C 均衡</span><span>47°C</span></div>
+              <div class="offset-guide" id="svTargetTempGuide" data-relax-dir="right" data-state="neutral">
+                <div class="offset-guide-bar"><div class="offset-guide-fill"></div><span class="offset-guide-mid"></span></div>
+                <div class="offset-guide-labels">
+                  <span class="offset-guide-side offset-guide-left" data-role="cool">← 更保守 · 低温稳态</span>
+                  <span class="offset-guide-state">均衡</span>
+                  <span class="offset-guide-side offset-guide-right" data-role="relax">更激进 · 高温冲刺 →</span>
+                </div>
+              </div>
             </div>
 
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -672,89 +662,171 @@
 
           <div>
             <div class="slider-top" style="gap:8px">
-              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="机身壳温达到此红线时退出接管并交回原厂保护">壳温红线</span>
+              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="机身壳温达到此保护温度时退出接管并交回原厂保护">壳温保护温度</span>
               <div style="display:flex;align-items:center;gap:4px">
-                <input type="number" id="svSafeTempInput" class="num-input" style="width:62px;padding:2px 6px" value="47.0" min="35" max="50" step="0.1" oninput="svSyncCutoffSlider('svSafeTempSlider','svSafeTempInput',this.value,false)">
+                <input type="number" id="svSafeTempInput" class="num-input" style="width:62px;padding:2px 6px" value="48.0" step="0.1" oninput="svSyncCutoffSlider('svSafeTempSlider','svSafeTempInput',this.value,false)">
                 <span style="font-size:11.5px;color:var(--md-on-surface-variant)">°C</span>
               </div>
             </div>
-            <input type="range" id="svSafeTempSlider" class="md-slider" min="35" max="50" step="0.5" value="47" oninput="svSyncCutoffSlider('svSafeTempSlider','svSafeTempInput',this.value,true)">
-            <div class="slider-ticks slider-ticks-3"><span>35°C</span><span>42.5°C</span><span>50°C</span></div>
+            <input type="range" id="svSafeTempSlider" class="md-slider" min="35" max="52" step="0.5" value="48" oninput="svSyncCutoffSlider('svSafeTempSlider','svSafeTempInput',this.value,true)">
+            <div class="slider-ticks slider-ticks-3"><span>35°C</span><span>48°C 均衡</span><span>52°C</span></div>
+            <div class="offset-guide" id="svSafeTempGuide" data-relax-dir="right" data-state="neutral">
+              <div class="offset-guide-bar"><div class="offset-guide-fill"></div><span class="offset-guide-mid"></span></div>
+              <div class="offset-guide-labels">
+                <span class="offset-guide-side offset-guide-left" data-role="cool">← 更保守 · 提前退回</span>
+                <span class="offset-guide-state">均衡</span>
+                <span class="offset-guide-side offset-guide-right" data-role="relax">更激进 · 延后保护 →</span>
+              </div>
+            </div>
           </div>
 
           <div>
             <div class="slider-top" style="gap:8px">
-              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="真实电芯温度达到此红线时强制退回原厂保护">电芯红线</span>
+              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="真实电芯温度达到此保护温度时强制退回原厂保护">电芯保护温度</span>
               <div style="display:flex;align-items:center;gap:4px">
-                <input type="number" id="svBattTempInput" class="num-input" style="width:62px;padding:2px 6px" value="48.0" min="38" max="52" step="0.1" oninput="svSyncCutoffSlider('svBattTempSlider','svBattTempInput',this.value,false)">
+                <input type="number" id="svBattTempInput" class="num-input" style="width:62px;padding:2px 6px" value="48.0" step="0.1" oninput="svSyncCutoffSlider('svBattTempSlider','svBattTempInput',this.value,false)">
                 <span style="font-size:11.5px;color:var(--md-on-surface-variant)">°C</span>
               </div>
             </div>
             <input type="range" id="svBattTempSlider" class="md-slider" min="38" max="52" step="0.5" value="48" oninput="svSyncCutoffSlider('svBattTempSlider','svBattTempInput',this.value,true)">
-            <div class="slider-ticks slider-ticks-3"><span>38°C</span><span>45°C</span><span>52°C</span></div>
+            <div class="slider-ticks slider-ticks-3"><span>38°C</span><span>48°C 均衡</span><span>52°C</span></div>
+            <div class="offset-guide" id="svBattTempGuide" data-relax-dir="right" data-state="neutral">
+              <div class="offset-guide-bar"><div class="offset-guide-fill"></div><span class="offset-guide-mid"></span></div>
+              <div class="offset-guide-labels">
+                <span class="offset-guide-side offset-guide-left" data-role="cool">← 更保守 · 护电芯</span>
+                <span class="offset-guide-state">均衡</span>
+                <span class="offset-guide-side offset-guide-right" data-role="relax">更激进 · 极限耐温 →</span>
+              </div>
+            </div>
           </div>
 
           <div>
             <div class="slider-top" style="gap:8px">
-              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="触及壳温或电芯红线后退回原厂充电，待降温该幅度后再恢复接管（填 0 关闭）">过温恢复回差</span>
+              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="触及壳温或电芯保护温度后退回原厂充电，待降温该幅度后再恢复接管（填 0 关闭）">过温恢复回差</span>
               <div style="display:flex;align-items:center;gap:4px">
-                <input type="number" id="svCoolHystInput" class="num-input" style="width:62px;padding:2px 6px" value="1.0" min="0" max="10" step="0.1" oninput="svSyncCutoffSlider('svCoolHystSlider','svCoolHystInput',this.value,false)">
+                <input type="number" id="svCoolHystInput" class="num-input" style="width:62px;padding:2px 6px" value="1.0" step="0.1" oninput="svSyncCutoffSlider('svCoolHystSlider','svCoolHystInput',this.value,false)">
                 <span style="font-size:11.5px;color:var(--md-on-surface-variant)">°C</span>
               </div>
             </div>
-            <input type="range" id="svCoolHystSlider" class="md-slider" min="0" max="10" step="0.5" value="1.0" oninput="svSyncCutoffSlider('svCoolHystSlider','svCoolHystInput',this.value,true)">
-            <div class="slider-ticks slider-ticks-3"><span>0°C (关)</span><span>5°C</span><span>10°C</span></div>
-          </div>
-
-          <div>
-            <div class="slider-top" style="gap:8px">
-              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="仅充电时生效：主板温度(ap_ntc 等)低于此上限时放行防误降流，达到后停止干预并如实上报；填 0 关闭">主板温控上限</span>
-              <div style="display:flex;align-items:center;gap:4px">
-                <input type="number" id="svApMaxInput" class="num-input" style="width:62px;padding:2px 6px" value="70" min="0" max="75" step="0.1" placeholder="0=关" oninput="svSyncCutoffSlider('svApMaxSlider','svApMaxInput',this.value,false)">
-                <span style="font-size:11.5px;color:var(--md-on-surface-variant)">°C</span>
+            <input type="range" id="svCoolHystSlider" class="md-slider" min="0" max="5" step="0.5" value="1.0" oninput="svSyncCutoffSlider('svCoolHystSlider','svCoolHystInput',this.value,true)">
+            <div class="slider-ticks slider-ticks-3"><span>0°C (关)</span><span>1.5°C 均衡</span><span>5°C</span></div>
+            <div class="offset-guide" id="svCoolHystGuide" data-relax-dir="left" data-state="neutral">
+              <div class="offset-guide-bar"><div class="offset-guide-fill"></div><span class="offset-guide-mid"></span></div>
+              <div class="offset-guide-labels">
+                <span class="offset-guide-side offset-guide-left" data-role="relax">← 更激进 · 快速恢复</span>
+                <span class="offset-guide-state">均衡</span>
+                <span class="offset-guide-side offset-guide-right" data-role="cool">更保守 · 充分降温 →</span>
               </div>
             </div>
-            <input type="range" id="svApMaxSlider" class="md-slider" min="45" max="75" step="1" value="70" oninput="svSyncCutoffSlider('svApMaxSlider','svApMaxInput',this.value,true)">
-            <div class="slider-ticks slider-ticks-3"><span>45°C</span><span>60°C</span><span>75°C (填0关)</span></div>
           </div>
 
           <div>
             <div class="slider-top" style="gap:8px">
-              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="电量达到该阈值后退出接管并交回原厂涓流（带 3% 滞回；填 100 表示全程接管）">高电量退回</span>
+              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="电量达到该阈值后退出接管并交回原厂涓流（带 3% 滞回；最高 80%）">高电量退回</span>
               <div style="display:flex;align-items:center;gap:4px">
-                <input type="number" id="svStopSocInput" class="num-input" style="width:62px;padding:2px 6px" value="80" min="1" max="100" step="1" oninput="svSyncCutoffSlider('svStopSocSlider','svStopSocInput',this.value,false)">
+                <input type="number" id="svStopSocInput" class="num-input" style="width:62px;padding:2px 6px" value="80" min="1" max="80" step="1" oninput="svSyncCutoffSlider('svStopSocSlider','svStopSocInput',this.value,false)">
                 <span style="font-size:11.5px;color:var(--md-on-surface-variant)">%</span>
               </div>
             </div>
-            <input type="range" id="svStopSocSlider" class="md-slider" min="50" max="100" step="5" value="80" oninput="svSyncCutoffSlider('svStopSocSlider','svStopSocInput',this.value,true)">
-            <div class="slider-ticks slider-ticks-3"><span>50%</span><span>75%</span><span>100% (不限)</span></div>
+            <input type="range" id="svStopSocSlider" class="md-slider" min="50" max="80" step="5" value="80" oninput="svSyncCutoffSlider('svStopSocSlider','svStopSocInput',this.value,true)">
+            <div class="slider-ticks slider-ticks-3"><span>50%</span><span>70% 均衡</span><span>80%</span></div>
+            <div class="offset-guide" id="svStopSocGuide" data-relax-dir="right" data-state="neutral">
+              <div class="offset-guide-bar"><div class="offset-guide-fill"></div><span class="offset-guide-mid"></span></div>
+              <div class="offset-guide-labels">
+                <span class="offset-guide-side offset-guide-left" data-role="cool">← 更保守 · 浅充护寿</span>
+                <span class="offset-guide-state">均衡</span>
+                <span class="offset-guide-side offset-guide-right" data-role="relax">更激进 · 高电快充 →</span>
+              </div>
+            </div>
           </div>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:6px;padding:6px 8px;border-radius:10px;background:var(--md-surface-container-low)">
           <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer">
-            <span style="font-size:12px">解除低电量 6W 锁流 <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(&lt; 4.32V 放宽 full_limit，高压恒压段 100% 交还原厂)</span></span>
-            <input type="checkbox" id="svBypassFullSwitch" checked onchange="chgMarkPending()" style="accent-color:var(--md-primary);width:16px;height:16px">
+            <span style="font-size:12px">脱离高压限流（自由 FAS） <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(默认关闭；勾选后忽略 full_limit，贴近截止电压时由 FAS 软稳压)</span></span>
+            <input type="checkbox" id="svBypassFullSwitch" onchange="chgImmediateSwitchApply()" style="accent-color:var(--md-primary);width:16px;height:16px">
           </label>
           <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer">
             <span style="font-size:12px">解除亮屏限流 <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(拦截 LED_ON + COOL_DOWN)</span></span>
-            <input type="checkbox" id="svBypassLedSwitch" checked onchange="chgMarkPending()" style="accent-color:var(--md-primary);width:16px;height:16px">
+            <input type="checkbox" id="svBypassLedSwitch" checked onchange="chgImmediateSwitchApply()" style="accent-color:var(--md-primary);width:16px;height:16px">
           </label>
           <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer">
             <span style="font-size:12px">解除智能/夜间慢充 <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(拦截 BCC / SLOW_CHG_VOTER)</span></span>
-            <input type="checkbox" id="svBypassSmartSwitch" checked onchange="chgMarkPending()" style="accent-color:var(--md-primary);width:16px;height:16px">
-          </label>
-          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer">
-            <span style="font-size:12px">阶梯动态上探 <span style="font-size:10.5px;color:var(--md-on-surface-variant)">(温压富余时以原厂阶梯为基 100mA 步进上探，震荡自动收敛，退出零残留)</span></span>
-            <input type="checkbox" id="svRelaxCurMaxSwitch" onchange="chgMarkPending()" style="accent-color:var(--md-primary);width:16px;height:16px">
+            <input type="checkbox" id="svBypassSmartSwitch" checked onchange="chgImmediateSwitchApply()" style="accent-color:var(--md-primary);width:16px;height:16px">
           </label>
         </div>
         <div style="font-size:11px;color:var(--md-on-surface-variant);margin-top:2px">
-          修改参数或开关后，点击右下角「部署」统一保存并热重载内核模块
+          开关与协议切换即时生效；调整温度/电量/回差阈值后点击右下角「部署」保存
         </div>
       </div>
     </div>
 
+  </div>
+
+  <!-- ==================== 分区 4: 充电记录与 FAS 决策 ==================== -->
+  <div id="paneRecords" class="tab-pane" style="padding-bottom:84px">
+    <div class="md-card" style="padding:14px 16px;margin-bottom:10px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+        <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap">
+          <span style="font-size:16px;font-weight:700;color:var(--md-on-surface)">充电记录</span>
+          <span id="chgRecStateBadge" class="pill" style="font-size:10px;padding:1px 7px">待机</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+          <button type="button" class="sm" onclick="chgRecRefresh()">刷新</button>
+          <button type="button" class="sm tonal-primary" onclick="chgRecOpenModal()">记录列表</button>
+          <label class="md-switch" title="开启后台 Rust 守护进程（拔电零写入，充电每 5s 记录一次）">
+            <input type="checkbox" id="chgRecSwitch" checked onchange="chgRecToggle(this.checked)">
+            <span class="md-switch-track"><span class="md-switch-thumb"></span></span>
+          </label>
+        </div>
+      </div>
+      <div id="chgRecCurrentMeta" style="font-size:11.5px;color:var(--md-on-surface-variant);margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+        拔电零写入 · 仅充电时每 5s 记录（手指滑动曲线查看任意时刻）
+      </div>
+      <div id="chgRecSummaryGrid" class="telemetry-grid rec-summary-grid">
+        <div class="tele-cell"><div class="tele-label">平均功率</div><div class="tele-val" id="chgRecStatAvgP">--</div></div>
+        <div class="tele-cell"><div class="tele-label">峰值功率</div><div class="tele-val" id="chgRecStatMaxP">--</div></div>
+        <div class="tele-cell"><div class="tele-label">充入 / 耗时</div><div class="tele-val" id="chgRecStatDur">--</div></div>
+        <div class="tele-cell"><div class="tele-label">最高温度</div><div class="tele-val" id="chgRecStatMaxT">--</div></div>
+      </div>
+    </div>
+
+    <div class="md-card" style="padding:12px 10px">
+      <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-bottom:8px" id="chgRecMetricToggles">
+        <button type="button" class="sm tonal-primary" data-m="pwr" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('pwr', this)"><span style="width:6px;height:6px;border-radius:50%;background:#ef4444;flex-shrink:0"></span>功率</button>
+        <button type="button" class="sm tonal-primary" data-m="curr" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('curr', this)"><span style="width:6px;height:6px;border-radius:50%;background:#3b82f6;flex-shrink:0"></span>电流</button>
+        <button type="button" class="sm" data-m="vbat" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('vbat', this)"><span style="width:6px;height:6px;border-radius:50%;background:#8b5cf6;flex-shrink:0"></span>电压</button>
+        <button type="button" class="sm" data-m="soc" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('soc', this)"><span style="width:6px;height:6px;border-radius:50%;background:#22c55e;flex-shrink:0"></span>电量</button>
+        <button type="button" class="sm tonal-primary" data-m="btemp" style="padding:6px 2px;font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px" onclick="chgRecToggleMetric('btemp', this)"><span style="width:6px;height:6px;border-radius:50%;background:#f97316;flex-shrink:0"></span>温度</button>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;font-size:11px;color:var(--md-on-surface-variant)">
+        <div style="display:flex;align-items:center;gap:4px">
+          <button type="button" class="sm" style="padding:2px 7px;font-size:11px" onclick="chgRecStepEvent(-1)">◀ 事件</button>
+          <button type="button" class="sm" style="padding:2px 7px;font-size:11px" onclick="chgRecStepEvent(1)">事件 ▶</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px">
+          <button type="button" class="sm" style="padding:2px 7px;font-size:11px" onclick="chgRecZoom(1.5)">+</button>
+          <button type="button" class="sm" style="padding:2px 7px;font-size:11px" onclick="chgRecZoom(1/1.5)">-</button>
+          <button type="button" class="sm" id="chgRecZoomLbl" style="padding:2px 7px;font-size:11px" onclick="chgRecResetZoom()">1.0x</button>
+        </div>
+      </div>
+
+      <div id="chgRecChartWrap" style="position:relative;width:100%;height:260px;user-select:none;-webkit-user-select:none;touch-action:none">
+        <canvas id="chgRecCanvas" style="width:100%;height:100%;display:block;border-radius:10px"></canvas>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:10.5px;color:var(--md-on-surface-variant)">
+        <span style="display:inline-flex;align-items:center;gap:4px"><span style="width:10px;height:6px;border-radius:2px;background:rgba(245,158,11,0.22);border:1px solid rgba(245,158,11,0.45)"></span>温控限流</span>
+        <span style="display:inline-flex;align-items:center;gap:4px"><span style="width:10px;height:6px;border-radius:2px;background:rgba(139,92,246,0.20);border:1px solid rgba(139,92,246,0.45)"></span>高压/CV软刹</span>
+        <span style="display:inline-flex;align-items:center;gap:4px"><span style="width:10px;height:6px;border-radius:2px;background:rgba(239,68,68,0.20);border:1px solid rgba(239,68,68,0.45)"></span>红线旁路</span>
+        <span style="margin-left:auto;opacity:0.75">滑动查值 · 双指缩放</span>
+      </div>
+
+      <div id="chgRecNodeDetail" style="margin-top:8px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-size:12px;line-height:1.55;color:var(--md-on-surface-variant)">
+        暂无采样数据；连接充电器后守护进程会自动记录
+      </div>
+    </div>
   </div>
 </div>
 
@@ -796,11 +868,18 @@
   </button>
 
 
-  <button class="md-nav-item" data-pane="paneSystem" data-idx="3" onclick="switchPane('paneSystem', this)">
+  <button class="md-nav-item" data-pane="paneRecords" data-idx="3" onclick="switchPane('paneRecords', this)">
+    <div class="md-nav-indicator">
+      <svg viewBox="0 0 24 24"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>
+    </div>
+    <span>充电记录</span>
+  </button>
+
+  <button class="md-nav-item" data-pane="paneSystem" data-idx="4" onclick="switchPane('paneSystem', this)">
     <div class="md-nav-indicator">
       <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
     </div>
-    <span>系统设置</span>
+    <span>设置</span>
   </button>
 </div>
 
@@ -874,7 +953,7 @@
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">二、为什么有时功率上不去？</div>
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">高压恒压段（<code>LIMIT_OEM_CV</code>）</b>：电量偏高或电芯电压达到 <code>≥ 4.32V</code> 时进入原厂恒压阶梯 <code>cur_max</code>，属于正常保护降流，不可强行突破（否则会顶穿 4.55V 触发断充掉 0W）。</div>
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">壳温 vs 电芯温度</b>：电荷泵发热会让后壳拟合温度高于电池温度；若壳温逼近目标/红线，可适当调高<b style="color:var(--md-on-surface)">目标控温</b>或在「温控策略」微调壳温拟合。</div>
-      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">软限流与协议控制</b>：亮屏限流（<code>LED_ON</code>/<code>COOL_DOWN</code>）、智能慢充（<code>BCC</code>/<code>SLOW_CHG</code>）与低电量 6W 锁流（<code>full_limit</code>）均可一键解除；右上角「协议」下拉可屏蔽不需要的快充协议（需充电头支持目标协议）。</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">软限流与协议控制</b>：亮屏限流（<code>LED_ON</code>/<code>COOL_DOWN</code>）、智能慢充（<code>BCC</code>/<code>SLOW_CHG</code>）默认解除；「脱离高压限流（自由 FAS）」默认关闭，勾选后忽略 <code>full_limit</code> 并由 FAS 贴近截止电压时软稳压；右上角「协议」下拉可屏蔽不需要的快充协议（需充电头支持目标协议）。</div>
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">三、不可绕过的安全红线</div>
       <div style="margin-top:6px">无论选择哪种模式，只要触及<b style="color:var(--md-on-surface)">壳温红线</b>、<b style="color:var(--md-on-surface)">电芯红线</b>、<b style="color:var(--md-on-surface)">主板温控上限</b>、<b style="color:var(--md-on-surface)">高电量退回</b>或原厂硬件规格/恒压上限（<code>min(temp_curr, spec_curr, cur_max)</code> + <code>vbat ≥ 4.32V</code>），模块都会立即交还原厂保护；触顶后需降温达到<b style="color:var(--md-on-surface)">过温恢复回差</b>才重新接管。</div>
     </div>
@@ -910,6 +989,38 @@
 
 <div class="snackbar" id="toast"></div>
 
+<!-- ==================== 全屏充电记录选择与管理弹窗 ==================== -->
+<div class="md-modal-backdrop fullscreen-modal" id="chgRecModal" onclick="if(event.target===this)chgRecCloseModal()">
+  <div class="md-modal fullscreen-modal">
+    <div class="modal-hdr" style="margin-bottom:10px;gap:8px;flex-shrink:0">
+      <div class="modal-title" id="chgRecModalTitle">充电记录</div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button type="button" class="sm" onclick="chgRecRefresh()">刷新</button>
+        <button type="button" class="sm error-tonal" onclick="chgRecClear()">清空</button>
+        <button type="button" class="sm tonal-primary" onclick="chgRecCloseModal()">关闭</button>
+      </div>
+    </div>
+    <div id="chgRecModalList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-bottom:12px">
+      <div style="text-align:center;padding:32px 12px;color:var(--md-on-surface-variant);font-size:13px">暂无充电记录</div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 通用自定义确认弹窗（替代原生 confirm） ==================== -->
+<div class="md-modal-backdrop" id="uiConfirmModal" style="z-index:260" onclick="if(event.target===this)uiConfirmResolve(false)">
+  <div class="md-modal" style="max-width:340px">
+    <div class="modal-hdr" style="margin-bottom:10px">
+      <div class="modal-title" id="uiConfirmTitle">确认操作</div>
+    </div>
+    <div id="uiConfirmMsg" style="font-size:13.5px;line-height:1.6;color:var(--md-on-surface-variant);white-space:pre-line;word-break:break-word;margin-bottom:18px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button type="button" class="sm" onclick="uiConfirmResolve(false)">取消</button>
+      <button type="button" class="sm tonal-primary" id="uiConfirmOkBtn" onclick="uiConfirmResolve(true)">确认</button>
+    </div>
+  </div>
+</div>
+
 <script src="./assets/app.js"></script>
+
 </body>
 </html>

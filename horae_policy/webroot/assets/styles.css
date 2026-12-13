@@ -1265,7 +1265,7 @@ pre.log-box {
     inset 0 1.5px 1px var(--glass-specular),
     inset 0 -1px 1.5px var(--glass-bounce);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: center;
   z-index: 90;
   padding: 0 5px;
@@ -1287,7 +1287,7 @@ pre.log-box {
   left: 5px;
   top: 5px;
   bottom: 5px;
-  width: calc((100% - 10px) / 4);
+  width: calc((100% - 10px) / 5);
   border-radius: 999px;
   background: var(--glass-pill-bg);
   border: 1px solid var(--glass-border-subtle);
@@ -1321,7 +1321,7 @@ pre.log-box {
   transition: color 0.18s;
 }
 .md-nav-indicator {
-  width: 52px;
+  width: 44px;
   height: 24px;
   border-radius: 999px;
   display: flex;
@@ -1335,7 +1335,8 @@ pre.log-box {
   fill: currentColor;
 }
 .md-nav-item span {
-  font-size: 11px;
+  font-size: 10.5px;
+  white-space: nowrap;
   font-weight: 500;
   letter-spacing: 0.1px;
 }
@@ -1391,14 +1392,18 @@ pre.log-box {
   --chg-warn: #ffb95c;
   --chg-warn-bg: #653b00;
 }
-#paneCharging .pill {
+#paneCharging .pill,
+#paneRecords .pill {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
   background: var(--md-secondary-container); color: var(--md-on-secondary-container);
 }
-#paneCharging .pill.ok { background: var(--chg-ok-bg); color: var(--chg-ok); }
-#paneCharging .pill.err { background: var(--md-error-container); color: var(--md-on-error-container); }
-#paneCharging .pill.warn { background: var(--chg-warn-bg); color: var(--chg-warn); }
+#paneCharging .pill.ok,
+#paneRecords .pill.ok { background: var(--chg-ok-bg); color: var(--chg-ok); }
+#paneCharging .pill.err,
+#paneRecords .pill.err { background: var(--md-error-container); color: var(--md-on-error-container); }
+#paneCharging .pill.warn,
+#paneRecords .pill.warn { background: var(--chg-warn-bg); color: var(--chg-warn); }
 
 #paneCharging .metrics-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 #paneCharging .dual-cell-toggle {
@@ -3025,4 +3030,48 @@ html[data-ui-style="md4"] .bg-task-banner {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+}
+
+/* ==================== 充电记录页无框宽幅与全屏记录弹窗 ==================== */
+.md-modal-backdrop.fullscreen-modal {
+  padding: 0 !important;
+}
+.md-modal.fullscreen-modal {
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  border: none !important;
+  background: var(--md-surface) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: calc(14px + var(--safe-top)) 16px calc(20px + var(--safe-bottom)) !important;
+  display: flex;
+  flex-direction: column;
+}
+.rec-summary-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 6px !important;
+}
+@media (min-width: 460px) {
+  .rec-summary-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
+.rec-session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--md-surface-container-low);
+  border: 1px solid var(--md-outline-variant);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.rec-session-item.active {
+  border-color: var(--md-primary);
+  background: var(--md-primary-container);
 }

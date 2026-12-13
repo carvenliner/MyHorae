@@ -213,7 +213,7 @@ function toast(msg, ms = 2400) {
 }
 
 function logOut(txt) {
-  $('outLog').textContent = txt;
+  if ($('outLog')) $('outLog').textContent = txt;
 }
 
 /* ==================== HoraeConfig::updateJson 深度合并 ==================== */
@@ -653,7 +653,11 @@ function switchPane(paneId, btn, fromDrag) {
 
   const statusCard = $('horaeStatusCard');
   if (statusCard) {
-    statusCard.style.display = (paneId === 'paneCharging' || paneId === 'paneOther' || paneId === 'paneSystem') ? 'none' : '';
+    statusCard.style.display = (paneId === 'paneCharging' || paneId === 'paneRecords' || paneId === 'paneOther' || paneId === 'paneSystem') ? 'none' : '';
+  }
+  const fabWrap = document.querySelector('.md-fab-wrap');
+  if (fabWrap) {
+    fabWrap.style.display = (paneId === 'paneRecords' || paneId === 'paneSystem') ? 'none' : '';
   }
   syncFabState();
 
@@ -668,6 +672,7 @@ function switchPane(paneId, btn, fromDrag) {
 
   if (paneId !== 'paneFitting') stopSensorPolling();
   if (paneId !== 'paneCharging') chgStopPolling();
+  if (paneId !== 'paneRecords') chgRecStopPolling();
 
   const delay = (paneId === 'paneCharging' && chgInited) ? 16 : 60;
   _paneWorkTimer = setTimeout(() => {
@@ -679,8 +684,8 @@ function switchPane(paneId, btn, fromDrag) {
       }
       startSensorPolling();
     } else if (paneId === 'paneSystem') {
-      syncJsonEditor();
       chgEnsureInit();
+      chgRefreshStatus();
       if (chgParsedSections.length > 0) chgSyncRawFromUi(true);
       loadBackups();
       sysRefreshCpulimit();
@@ -688,6 +693,8 @@ function switchPane(paneId, btn, fromDrag) {
       chgEnsureInit();
       chgStartPolling();
       chgMaybeShowFirstTip();
+    } else if (paneId === 'paneRecords') {
+      chgRecStartPolling();
     } else if (paneId === 'paneOther') {
       otherRefreshStatus();
     }
@@ -698,8 +705,9 @@ const PANE_DEPLOY_META = {
   paneThresholds: { name: '温控阈值', action: () => deploySection('thresholds') },
   paneFitting:    { name: '壳温拟合', action: () => deploySection('fitting') },
   paneCharging:   { name: '充电控制', action: () => chgSaveAndReload() },
+  paneRecords:    { name: '充电记录', action: () => chgRecRefresh() },
   paneOther:      { name: '其他温控', action: () => otherApplyFpsgo() },
-  paneSystem:     { name: '系统设置', action: () => deploySection('system') },
+  paneSystem:     { name: '设置', action: () => hotReload() },
 };
 
 function onFabClick() {
@@ -805,7 +813,6 @@ function renderAll() {
     _fittingDirty = true;
   }
   if ($('paneSystem').classList.contains('active')) {
-    syncJsonEditor();
   }
   validateConfig();
 }
@@ -1423,13 +1430,41 @@ function renderHalAndReport() {
   $('chkBigData').checked = !!(cfg.big_data && cfg.big_data.enable === 1);
 }
 
-function onGlobalParamChange() {
+async function onGlobalParamChange() {
+  if (!cfg) return;
   const abn = parseInt($('inMaxAbn').value, 10);
   if (!isNaN(abn) && abn > 0) cfg.max_abn_tz_detect_times = abn;
   if (!cfg.big_data) cfg.big_data = {};
   cfg.big_data.enable = $('chkBigData').checked ? 1 : 0;
-  dirty = true;
-  validateConfig();
+  try {
+    if (!factoryCfg) await buildTrueFactoryConfig();
+    let baseCfg = null;
+    try {
+      const r = await sh('dump');
+      if (r.ok && r.txt.trim()) baseCfg = JSON.parse(r.txt);
+    } catch (_) {}
+    if (!baseCfg) baseCfg = JSON.parse(JSON.stringify(factoryCfg));
+    if (cfg.max_abn_tz_detect_times !== undefined) {
+      baseCfg.max_abn_tz_detect_times = cfg.max_abn_tz_detect_times;
+    }
+    if (cfg.big_data !== undefined) {
+      baseCfg.big_data = JSON.parse(JSON.stringify(cfg.big_data));
+    }
+    const jsonStr = JSON.stringify(baseCfg);
+    const b64 = btoa(unescape(encodeURIComponent(jsonStr)));
+    const wRes = await raw('echo ' + q(b64) + ' | base64 -d > ' + W + '/pending.json && echo WRITE_OK');
+    if (wRes.ok && wRes.txt.includes('WRITE_OK')) {
+      const aRes = await sh('apply', W + '/pending.json');
+      if (aRes.ok && !aRes.txt.includes('ERROR:')) {
+        try { localStorage.setItem('horae_last_saved_json', jsonStr); } catch (_) {}
+        toast('传感器/统计参数已立即生效');
+        return;
+      }
+    }
+    toast('参数保存失败，请检查日志');
+  } catch (e) {
+    toast('参数生效异常: ' + (e?.message || e));
+  }
 }
 
 /* ==================== 分区 3: 壳温拟合模型精细调校 ==================== */
@@ -1783,7 +1818,7 @@ async function deploySection(scope) {
     return;
   }
   const scopePanes = { thresholds: 'paneThresholds', fitting: 'paneFitting', system: 'paneSystem' };
-  const scopeLabels = { thresholds: '温控阈值', fitting: '壳温拟合', system: '系统设置' };
+  const scopeLabels = { thresholds: '温控阈值', fitting: '壳温拟合', system: '设置' };
   const paneId = scopePanes[scope] || getActivePaneId();
   const label = scopeLabels[scope] || '策略';
   if (!beginBgTask(paneId, `部署${label}中...`)) return;
@@ -1979,7 +2014,7 @@ async function hotReload() {
 }
 
 async function rollbackFactory() {
-  if (!confirm('确认删除 /data/oplus_lib/horae.conf 覆盖层并恢复系统默认温控？')) return;
+  if (!(await uiConfirm('确认删除 /data/oplus_lib/horae.conf 覆盖层并恢复系统默认温控？', '恢复原厂温控'))) return;
   const r = await sh('rollback');
   logOut(r.txt);
   toast('已删除覆盖层并恢复原厂温控');
@@ -1997,7 +2032,6 @@ async function ctrlService(act, val) {
 
 async function createGlobalBackup() {
   const r = await sh('backup_global');
-  logOut(r.txt);
   if (!r.ok || r.txt.includes('ERROR:')) {
     toast('创建全局备份失败');
     return;
@@ -2007,9 +2041,8 @@ async function createGlobalBackup() {
 }
 
 async function deleteBackup(name) {
-  if (!confirm(`确认删除备份 [${name}]？`)) return;
+  if (!(await uiConfirm(`确认删除备份 [${name}]？`, '删除备份'))) return;
   const r = await sh('del_backup', name);
-  logOut(r.txt);
   toast('已删除备份: ' + name);
   await loadBackups();
 }
@@ -2017,6 +2050,7 @@ async function deleteBackup(name) {
 async function loadBackups() {
   const r = await sh('backups');
   const box = $('backupList');
+  if (!box) return;
   if (!r.ok || !r.txt.trim()) {
     box.innerHTML = '暂无备份记录';
     return;
@@ -2024,13 +2058,12 @@ async function loadBackups() {
   const escH = s => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const lines = r.txt.trim().split('\n').filter(Boolean);
   box.innerHTML = lines.map(l => {
-    const [name, size, time, tags] = l.split('|');
+    const [name, size, time] = l.split('|');
     const en = escH(name);
-    const tagBadge = tags ? `<span class="badge-tonal" style="font-size:10px;padding:1px 6px;margin-left:4px">${escH(tags)}</span>` : '';
     return `
       <div class="ctrl-row">
         <div style="min-width:0">
-          <div style="font-weight:600;color:var(--md-on-surface);display:flex;align-items:center;flex-wrap:wrap">${en}${tagBadge}</div>
+          <div style="font-weight:600;color:var(--md-on-surface)">${en}</div>
           <div style="font-size:11px;color:var(--md-on-surface-variant)">${escH(time)} · ${escH(size)} B</div>
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0">
@@ -2050,9 +2083,8 @@ async function loadBackups() {
 }
 
 async function restoreBackup(name) {
-  if (!confirm(`确认恢复全局备份 [${name}]？`)) return;
+  if (!(await uiConfirm(`确认恢复全局备份 [${name}]？`, '恢复备份'))) return;
   const r = await sh('restore', name);
-  logOut(r.txt);
   toast('已恢复备份: ' + name);
   await refreshTelemetry();
   await reloadSource('current');
@@ -2064,42 +2096,75 @@ async function restoreBackup(name) {
   } catch (e) {}
 }
 
-function syncJsonEditor() {
-  if (!cfg) return;
-  $('rawJsonArea').value = JSON.stringify(cfg, null, 2);
-}
+const DIAG_EXPORT_DIR_KEY = 'horae_diag_export_dir';
+const DIAG_EXPORT_DIR_DEFAULT = '/storage/emulated/0';
 
-function applyJsonEditorToUi() {
-  try {
-    const parsed = JSON.parse($('rawJsonArea').value);
-    cfg = parsed;
-    dirty = true;
-    renderAll();
-    toast('已将 JSON 内容应用至界面');
-  } catch (e) {
-    toast('JSON 语法错误: ' + e.message, 3200);
+function initDiagExportDirUi() {
+  const sel = $('diagExportDirSelect');
+  const inp = $('diagExportDirCustom');
+  if (!sel || !inp) return;
+  let saved = '';
+  try { saved = localStorage.getItem(DIAG_EXPORT_DIR_KEY) || ''; } catch (_) {}
+  const dir = saved || DIAG_EXPORT_DIR_DEFAULT;
+  const presets = ['/storage/emulated/0', '/storage/emulated/0/Download', '/storage/emulated/0/Documents'];
+  if (presets.includes(dir)) {
+    sel.value = dir;
+    inp.style.display = 'none';
+  } else {
+    sel.value = '__custom__';
+    inp.value = dir;
+    inp.style.display = '';
   }
 }
 
-async function runSelftest() {
-  const r = await sh('selftest');
-  logOut(r.txt);
-  toast(r.txt.includes('PASS') ? 'FIPS-197 AES-128-CBC 自检通过' : '自检失败');
+function getDiagExportDir() {
+  const sel = $('diagExportDirSelect');
+  const inp = $('diagExportDirCustom');
+  if (!sel) return DIAG_EXPORT_DIR_DEFAULT;
+  let dir = sel.value === '__custom__' ? String(inp?.value || '').trim() : sel.value;
+  dir = dir.replace(/\/+$/, '');
+  return dir || DIAG_EXPORT_DIR_DEFAULT;
+}
+
+function saveDiagExportDir() {
+  const dir = getDiagExportDir();
+  try { localStorage.setItem(DIAG_EXPORT_DIR_KEY, dir); } catch (_) {}
+}
+
+function onDiagExportDirChange() {
+  const sel = $('diagExportDirSelect');
+  const inp = $('diagExportDirCustom');
+  if (!sel || !inp) return;
+  if (sel.value === '__custom__') {
+    if (!inp.value.trim()) inp.value = DIAG_EXPORT_DIR_DEFAULT;
+    inp.style.display = '';
+    inp.focus();
+  } else {
+    inp.style.display = 'none';
+  }
+  saveDiagExportDir();
 }
 
 async function runDiagCollect() {
   const btn = $('btnDiagCollect');
-  if (btn) { btn.disabled = true; btn.textContent = '诊断采集中...'; }
+  const exportDir = getDiagExportDir();
+  if (!exportDir.startsWith('/')) {
+    toast('导出目录必须以 / 开头（例如 /storage/emulated/0）', 3200);
+    return;
+  }
+  saveDiagExportDir();
+  const safeDir = exportDir.replace(/'/g, "'\\''");
+  if (btn) { btn.disabled = true; btn.textContent = '导出中...'; }
   try {
     let out = '';
     // 合并 stderr 到 stdout：diag_collect.sh 存在 FAIL 项时会 exit 1，
     // 若子命令有 stderr 输出，chgKsuExec 的 stderr || stdout 会丢弃 stdout 中的导出路径与摘要。
     try {
-      out = await chgKsuExec(`sh "${CHG_CTL}" diag 2>&1`);
+      out = await chgKsuExec(`sh "${CHG_CTL}" diag '${safeDir}' 2>&1`);
     } catch (e) {
       out = (e && e.message) ? e.message : String(e);
     }
-    logOut(out || '诊断完成');
+    logOut(out || '日志导出完成');
     const a = out.match(/压缩包已生成:\s*(.+)/);
     const m = out.match(/日志文件已生成:\s*(.+)/);
     const fm = out.match(/FAIL=(\d+)/);
@@ -2108,14 +2173,14 @@ async function runDiagCollect() {
     const arc = a && a[1] ? a[1].trim() : '';
     const logf = m && m[1] ? m[1].trim() : '';
     if (arc && !arc.startsWith('<')) {
-      toast('诊断压缩包已导出' + failHint + ': ' + arc, 5200);
+      toast('日志压缩包已导出' + failHint + ': ' + arc, 5200);
     } else if (logf) {
-      toast('诊断日志已导出' + failHint + ': ' + logf + '（压缩包打包失败）', 4800);
+      toast('日志已导出' + failHint + ': ' + logf + '（压缩包打包失败）', 4800);
     } else {
-      toast('诊断已执行，请查看下方输出', 3200);
+      toast('导出已执行，请查看终端输出', 3200);
     }
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '一键诊断并导出压缩包'; }
+    if (btn) { btn.disabled = false; btn.textContent = '导出日志'; }
   }
 }
 
@@ -2126,6 +2191,7 @@ function preloadSecondaryPanes() {
     try { if (typeof otherRefreshStatus === 'function') otherRefreshStatus(); } catch (_) {}
     try { if (typeof sysRefreshCpulimit === 'function') sysRefreshCpulimit(); } catch (_) {}
     try { if (typeof loadBackups === 'function') loadBackups(); } catch (_) {}
+    try { initDiagExportDirUi(); } catch (_) {}
   };
   if (typeof requestIdleCallback === 'function') {
     requestIdleCallback(run, { timeout: 600 });
@@ -2331,7 +2397,7 @@ function chgRenderMetrics() {
     }
   }
   const vbatEl = $('chgMVbat');
-  if (vbatEl) vbatEl.textContent = vbat > 0 ? ((vbat / 1000).toFixed(2) + ' V') : '-- V';
+  if (vbatEl) vbatEl.textContent = vbat > 0 ? ((vbat / 1000).toFixed(2) + 'V') : '--V';
   const cycWrap = $('chgMCycleWrap');
   const cycEl = $('chgMCycle');
   if (cycWrap && cycEl) {
@@ -2359,6 +2425,7 @@ const CHG_VOTER_LABEL_MAP = {
   DEF_VOTER: '默认上限',
   SPEC_VOTER: '规格限流',
   BCC_VOTER: '智能限流',
+  BCC_CURRENT_VOTER: '智能限流',
   LED_ON_VOTER: '亮屏限流',
   USER_VOTER: '用户/温控',
   HIDL_VOTER: 'HAL温控',
@@ -2369,10 +2436,40 @@ const CHG_VOTER_LABEL_MAP = {
   COOL_DOWN_VOTER: '温控降档',
   TEMP_VOTER: '温度限流',
   THERM_VOTER: '温控限流',
-  BATT_CURVE_VOTER: 'DTBO曲线',
+  BATT_CURVE_VOTER: '阶梯曲线',
+  STEP_VOTER: '阶梯曲线',
+  BATT_TEMP_VOTER: '电池温度',
+  BATT_SOC_VOTER: '电量阶梯',
+  CV_VOTER: '恒压限流',
+  SHELL_TEMP_VOTER: '壳温限流',
+  SKIN_VOTER: '壳温限流',
+  ADAPTER_IMAX_VOTER: '适配器上限',
+  CABLE_MAX_VOTER: '线缆上限',
+  IC_VOTER: '芯片上限',
+  WARM_FULL_VOTER: '高温满电',
+  WARM_SOC_VOTER: '高温电量',
+  WARM_VOL_VOTER: '高温电压',
+  USBTEMP_VOTER: '接口过温',
+  BTB_TEMP_OVER_VOTER: 'BTB过温',
+  FLASH_MODE_VOTER: '闪充模式',
   BAD_SUB_BTB_VOTER: 'BTB异常',
   BAD_SUBBOARD_VOTER: '小板异常',
 };
+
+function svFormatDetachReason(s) {
+  if (!s) return '';
+  if (Number(s.sv_en) !== 1) return '已关闭';
+  const fault = Number(s.sv_fault) || 0;
+  if (fault & 0x20) return `高电量 ≥${Number(s.sv_soc) || 80}%`;
+  if (fault & 0x08) return '过温冷却';
+  if (fault & 0x10) return '主板超温';
+  if (fault & 0x06) return '传感器超时';
+  if (fault & 0x01) return '未充电';
+  if (Number(s.sv_bypass) === 1 || Number(s.sv_limit_reason) === 6) return '防抖等待';
+  const wup = Number(s.sv_wup) || 0;
+  if (wup > 0) return `观测预热 ${wup}s`;
+  return '';
+}
 
 function chgRenderVoters(s) {
   const row = $('chgVoterRow');
@@ -2381,6 +2478,10 @@ function chgRenderVoters(s) {
   if (!row || !s) return;
   const online = Number(s.usb_online) !== 0;
   const vbatV = (Number(s.vbat) || 0) / 1000;
+  const svBypass = Number(s.sv_bypass) === 1 || Number(s.sv_limit_reason) === 6;
+  const svWup = Number(s.sv_wup) || 0;
+  const svDetached = online && !!s.sv_loaded && Number(s.sv_en) === 1 && (svBypass || svWup > 0);
+  const detachRsn = svDetached ? svFormatDetachReason(s) : '';
   let items = [];
   let srcLabel = '';
   let diagText = online ? '快充正常' : '未连接充电器';
@@ -2390,26 +2491,29 @@ function chgRenderVoters(s) {
     const parts = String(s.vp_votes).split(',').map(Number);
     if (parts.length >= 4 && parts.every(n => Number.isFinite(n))) {
       const [maxC, apC, tempC, fullC] = parts;
-      const svVpActive = Number(s.sv_en) === 1 && Number(s.sv_ready) === 1 && Number(s.sv_vp_ok) === 1;
+      const svVpActive = !svBypass && svWup === 0 && Number(s.sv_en) === 1 && Number(s.sv_ready) === 1 && Number(s.sv_vp_ok) === 1;
+      const svRelaxActive = svVpActive && Number(s.sv_relax) === 1;
       const svApLabel = svVpActive ? (Number(s.sv_mode) === 1 ? 'FAS 目标' : '内核目标') : '上层温控';
+      const svDtboLabel = svRelaxActive ? '阶梯 (FAS接管)' : '阶梯曲线';
+      const fullLimValid = fullC > 0 && (tempC <= 0 || fullC < tempC);
       srcLabel = '· SVOOC (充电器电流)';
       items = [
-        { label: 'DTBO曲线', ma: maxC * 100, text: maxC > 0 ? (maxC / 10).toFixed(1) + ' A' : '--' },
-        { label: svApLabel, ma: apC * 100, text: apC > 0 ? (apC / 10).toFixed(1) + ' A' : '--', noWarn: svVpActive },
+        { label: svDtboLabel, ma: maxC * 100, text: maxC > 0 ? (maxC / 10).toFixed(1) + ' A' : '--' },
+        { label: svApLabel, ma: apC * 100, text: apC > 0 ? (apC / 10).toFixed(1) + ' A' : '--' },
         { label: '电池温度', ma: tempC * 100, text: tempC > 0 ? (tempC / 10).toFixed(1) + ' A' : '--' },
-        { label: '满电限流', ma: fullC > 0 ? fullC * 100 : Infinity, text: fullC > 0 ? (fullC / 10).toFixed(1) + ' A' : '不限' },
+        { label: '高压限流(电池)', ma: fullLimValid ? fullC * 100 : Infinity, text: fullLimValid ? (fullC / 10).toFixed(1) + ' A' : '不限' },
       ];
       const eff = Math.min(
         maxC > 0 ? maxC : Infinity,
         apC > 0 ? apC : Infinity,
         tempC > 0 ? tempC : Infinity,
-        fullC > 0 ? fullC : Infinity
+        fullLimValid ? fullC : Infinity
       );
-      if (fullC > 0 && fullC <= eff) {
-        diagText = (vbatV >= 4.4 ? '满电电压保护 ' : '满电/壳温限流 ') + (fullC / 10).toFixed(1) + 'A';
+      if (fullLimValid && fullC <= eff) {
+        diagText = (vbatV >= 4.4 ? '电池高压保护 ' : '高压/壳温限流 ') + (fullC / 10).toFixed(1) + 'A';
         diagCls = 'warn';
       } else if (apC > 0 && apC <= eff) {
-        if (Number(s.sv_ready) === 1 && Number(s.sv_en) === 1) {
+        if (svVpActive) {
           diagText = (Number(s.sv_vp_ok) === 1
             ? (Number(s.sv_mode) === 1 ? 'FAS 闭环直控 ' : '内核曲线直控 ')
             : '内核阶梯接管 ') + (apC / 10).toFixed(1) + 'A';
@@ -2419,8 +2523,13 @@ function chgRenderVoters(s) {
           diagCls = 'err';
         }
       } else if (maxC > 0 && maxC <= eff) {
-        diagText = (vbatV >= 4.4 ? '高电压降档 ' : '电芯曲线上限 ') + (maxC / 10).toFixed(1) + 'A';
-        diagCls = 'warn';
+        if (svRelaxActive) {
+          diagText = (Number(s.sv_mode) === 1 ? 'FAS 闭环直控 ' : '内核曲线直控 ') + (maxC / 10).toFixed(1) + 'A';
+          diagCls = 'ok';
+        } else {
+          diagText = (vbatV >= 4.4 ? '高电压降档 ' : '电芯曲线上限 ') + (maxC / 10).toFixed(1) + 'A';
+          diagCls = 'warn';
+        }
       } else if (tempC > 0 && tempC <= eff) {
         diagText = '受限于电池温区 ' + (tempC / 10).toFixed(1) + 'A';
         diagCls = 'err';
@@ -2428,35 +2537,56 @@ function chgRenderVoters(s) {
     }
   }
 
-  if (items.length === 0 && s.vot_items) {
+  if (online && items.length === 0 && s.vot_items) {
     const srcName = String(s.vot_src || '');
     const domainTag = (srcName === 'VOOC_CURR' || srcName === 'PPS_CURR' || srcName === 'UFCS_CURR' || srcName === 'WIRED_ICL')
       ? ' (充电器电流)'
       : (srcName === 'WIRED_FCC' || srcName === 'FCC') ? ' (电池电流)' : '';
     srcLabel = srcName ? ('· ' + srcName + domainTag) : '';
+    const svPucActive = !svBypass && svWup === 0 && Number(s.sv_en) === 1 && Number(s.sv_ready) === 1 && (srcName === 'UFCS_CURR' || srcName === 'PPS_CURR');
+    const svPucRelax = svPucActive && Number(s.sv_relax) === 1;
     const raw = String(s.vot_items).split(',').filter(Boolean);
     items = raw.map(pair => {
       const idx = pair.indexOf(':');
       const k = idx >= 0 ? pair.slice(0, idx) : pair;
       const v = idx >= 0 ? Number(pair.slice(idx + 1)) : NaN;
-      const label = CHG_VOTER_LABEL_MAP[k] || k.replace(/_VOTER$/, '');
+      let label = CHG_VOTER_LABEL_MAP[k] || k.replace(/_VOTER$/, '');
+      let fasCtrl = false;
+      if (svPucActive && k === 'BATT_TEMP_VOTER') {
+        label = Number(s.sv_mode) === 1 ? 'FAS 控温' : '内核控温';
+        fasCtrl = true;
+      } else if (svPucRelax && k === 'STEP_VOTER') {
+        label = '阶梯 (FAS接管)';
+        fasCtrl = true;
+      }
       const valid = Number.isFinite(v) && v > 0;
       return {
         label,
         ma: valid ? v : Infinity,
         text: valid ? (v >= 100 ? (v / 1000).toFixed(2).replace(/\.?0+$/, '') + ' A' : String(v)) : '--',
+        fasCtrl,
       };
     });
     if (online && items.length > 0) {
       let minIt = null;
       for (const it of items) {
-        if (Number.isFinite(it.ma) && (!minIt || it.ma < minIt.ma)) minIt = it;
+        if (Number.isFinite(it.ma) && (!minIt || it.ma < minIt.ma || (it.ma === minIt.ma && it.fasCtrl && !minIt.fasCtrl))) minIt = it;
       }
       if (minIt) {
-        diagText = '受限于 ' + minIt.label + ' ' + minIt.text;
-        diagCls = (minIt.ma <= 1500) ? 'err' : 'warn';
+        if (minIt.fasCtrl) {
+          diagText = (Number(s.sv_mode) === 1 ? 'FAS 闭环直控 ' : '内核曲线直控 ') + minIt.text;
+          diagCls = 'ok';
+        } else {
+          diagText = '受限于 ' + minIt.label + ' ' + minIt.text;
+          diagCls = (minIt.ma <= 1500) ? 'err' : 'warn';
+        }
       }
     }
+  }
+  if (svDetached) {
+    const tag = svBypass ? `已脱离接管(${detachRsn})` : detachRsn;
+    diagText = `${tag} · ${diagText}`;
+    if (diagCls === 'ok') diagCls = 'warn';
   }
   if (srcTag) srcTag.textContent = srcLabel;
   if (pill) {
@@ -2482,7 +2612,7 @@ function chgRenderVoters(s) {
   const cols = Math.min(Math.max(items.length, 1), 4);
   row.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
   row.innerHTML = items.map(it => {
-    const isMin = online && !it.noWarn && minMa !== null && it.ma === minMa;
+    const isMin = online && minMa !== null && it.ma === minMa;
     const valColor = isMin ? '' : (online ? 'color:var(--md-primary)' : 'color:var(--md-on-surface-variant)');
     return `<div class="tele-cell${isMin ? ' voter-min' : ''}">` +
       `<div class="tele-label">${esc(it.label)}</div>` +
@@ -2647,7 +2777,7 @@ async function chgRefreshStatus() {
           banner.textContent = `当前机型内核 (${kverStr}) 未适配：模块仅内置 5.10 / 5.15 / 6.1 / 6.6 / 6.12 (4K/16K) 的 OPPO/一加/真我零售内核模块，充电内核接管不可用（Horae 温控策略仍可正常使用）。`;
         } else if (hasKo && !loaded) {
           banner.style.display = 'block';
-          banner.textContent = `svooc_tune.ko 加载失败，与当前内核 (${kverStr}) 不匹配${errStr ? '：' + errStr : ''}。可尝试在「系统设置」点击热重载内核模块，或导出诊断包反馈适配。`;
+          banner.textContent = `svooc_tune.ko 加载失败，与当前内核 (${kverStr}) 不匹配${errStr ? '：' + errStr : ''}。可尝试在「设置」点击热重载内核模块，或导出日志反馈适配。`;
         } else if (drvMismatch) {
           banner.style.display = 'block';
           banner.textContent = `内核模块已加载，但未检测到适配的 OPPO/一加/真我快充驱动符号（kp_ok=0），当前机型不支持内核控流接管（仅 Horae 温控可用）。`;
@@ -2661,12 +2791,19 @@ async function chgRefreshStatus() {
         svSw.disabled = !hasKo && !loaded;
       }
       if (svSub) {
+        const svBypass = Number(s.sv_bypass) === 1 || Number(s.sv_limit_reason) === 6;
+        const svWup = Number(s.sv_wup) || 0;
         if (!hasKo && !loaded) {
           svSub.textContent = `当前内核 (${kverStr}) 未找到匹配的 svooc_tune.ko`;
         } else if (hasKo && !loaded) {
           svSub.textContent = errStr ? `加载失败: ${errStr}` : '内核模块未加载（KMI 不匹配或被安全拦截）';
         } else if (drvMismatch) {
           svSub.textContent = '未命中本机快充驱动接口（非支持机型/驱动架构）';
+        } else if (loaded && en && Number(s.usb_online) > 0 && svBypass) {
+          const rsn = svFormatDetachReason(s) || '安全旁路';
+          svSub.textContent = `已脱离接管（${rsn}）· 已交还原厂控制`;
+        } else if (loaded && en && Number(s.usb_online) > 0 && svWup > 0) {
+          svSub.textContent = `原厂观测预热中 (${svWup}s) · 暂不干预电流`;
         } else if (Number(s.sv_vp_ok) === 1) {
           const modeTxt = 'FAS(温度优先)'; // HIDE_PROBE_MODE
           const cur = (loaded && en && ready && Number(s.usb_online) > 0 && Number(s.sv_out) > 0)
@@ -2705,22 +2842,7 @@ async function chgRefreshStatus() {
           $('svStopSocInput').value = s.sv_soc;
           if ($('svStopSocSlider') && Number(s.sv_soc) >= 50) $('svStopSocSlider').value = s.sv_soc;
         }
-        if ($('svApMaxInput') && s.sv_ap !== undefined) {
-          const v = svDeciToStr(s.sv_ap);
-          $('svApMaxInput').value = v;
-          if ($('svApMaxSlider') && Number(v) >= 45) $('svApMaxSlider').value = v;
-        }
         if ($('svBypassFullSwitch') && s.sv_full !== undefined) $('svBypassFullSwitch').checked = Number(s.sv_full) === 1;
-        if ($('svDebugLogSwitch') && s.sv_debug !== undefined) $('svDebugLogSwitch').checked = Number(s.sv_debug) === 1;
-        if ($('svFasLogSwitch') && s.sv_fas_log !== undefined) $('svFasLogSwitch').checked = Number(s.sv_fas_log) === 1;
-        const sysKoSub = $('sysSvKoSub');
-        if (sysKoSub) {
-          if (!s.sv_loaded) sysKoSub.textContent = !s.sv_ko ? `svooc_tune.ko · 当前内核 (${kverStr}) 未适配` : (errStr ? `svooc_tune.ko · 加载失败 (${errStr})` : 'svooc_tune.ko · 未加载/不匹配');
-          else if (drvMismatch) sysKoSub.textContent = 'svooc_tune.ko · 已加载但本机快充驱动不兼容';
-          else if (Number(s.sv_att) === 1) sysKoSub.textContent = 'svooc_tune.ko · 已加载 · 充电控温探针已挂载';
-          else sysKoSub.textContent = 'svooc_tune.ko · 已加载 · 非充电态（零探针待机）';
-        }
-        if ($('svRelaxCurMaxSwitch') && s.sv_relax !== undefined) $('svRelaxCurMaxSwitch').checked = Number(s.sv_relax) === 1;
         if ($('svBypassLedSwitch') && s.sv_led !== undefined) $('svBypassLedSwitch').checked = Number(s.sv_led) === 1;
         if ($('svBypassSmartSwitch') && s.sv_smart !== undefined) $('svBypassSmartSwitch').checked = Number(s.sv_smart) === 1;
         // HIDE_PROBE_MODE: 回显恒为 FAS，不再暴露设备可能残留的探进值
@@ -2739,6 +2861,22 @@ async function chgRefreshStatus() {
         if ($('svProtoModeSelect') && s.sv_proto !== undefined) {
           svSetProtoMode(s.sv_proto, false);
         }
+        svUpdateSliderHints();
+      }
+      /*
+       * 系统设置页内核状态与日志开关独立于充电页参数编辑态（_svTuneUserEditing），
+       * 避免在充电页微调未保存时切到系统设置导致状态卡死；仅受 _sysSvLogBusy 防止开关操作竞态回弹。
+       */
+      if (!_sysSvLogBusy) {
+        if ($('svDebugLogSwitch') && s.sv_debug !== undefined) $('svDebugLogSwitch').checked = Number(s.sv_debug) === 1;
+        if ($('svFasLogSwitch') && s.sv_fas_log !== undefined) $('svFasLogSwitch').checked = Number(s.sv_fas_log) === 1;
+      }
+      const sysKoSub = $('sysSvKoSub');
+      if (sysKoSub) {
+        if (!s.sv_loaded) sysKoSub.textContent = !s.sv_ko ? `svooc_tune.ko · 当前内核 (${kverStr}) 未适配` : (errStr ? `svooc_tune.ko · 加载失败 (${errStr})` : 'svooc_tune.ko · 未加载/不匹配');
+        else if (drvMismatch) sysKoSub.textContent = 'svooc_tune.ko · 已加载但本机快充驱动不兼容';
+        else if (Number(s.sv_att) === 1) sysKoSub.textContent = 'svooc_tune.ko · 已加载 · 充电控温探针已挂载';
+        else sysKoSub.textContent = 'svooc_tune.ko · 已加载 · 非充电态（零探针待机）';
       }
       const fasTel = $('svFasTelemetry');
       if (fasTel) {
@@ -2746,14 +2884,23 @@ async function chgRefreshStatus() {
         const hasShell = Number(s.shell_temp) > 0;
         const chTag = hasShell ? '三通道(后壳+电芯+主板)' : '双通道(电芯+主板)';
         const rsnMap = ['', '壳温主导', '电芯主导', 'AP护栏锁升', '外热/游戏锁升', '原厂CV恒压', '安全旁路'];
+        const svBypass = Number(s.sv_bypass) === 1 || Number(s.sv_limit_reason) === 6;
+        const svWup = Number(s.sv_wup) || 0;
         if (loaded && en && isFas && Number(s.usb_online) > 0) {
           const sl = (Number(s.sv_slope_now || 0) / 10).toFixed(1);
           const pw = (Number(s.sv_pwr_mw || 0) / 1000).toFixed(1);
-          const rsn = rsnMap[Number(s.sv_limit_reason || 0)] || '';
-          const extNum = Number(s.sv_ext_heat || 0);
-          const ext = extNum === 1 ? ' · ⚠️ 游戏SoC外热' : (extNum === 2 ? ' · ⚠️ 散热受限' : '');
-          const rsnTxt = rsn ? ` · [${rsn}]` : '';
-          fasTel.textContent = `${chTag} · 温升 ${Number(sl) > 0 ? '+' : ''}${sl}°C/分 · 功率 ${pw}W${rsnTxt}${ext}`;
+          if (svBypass) {
+            const det = svFormatDetachReason(s) || '安全旁路';
+            fasTel.textContent = `${chTag} · 已脱离接管 (${det}) · 功率 ${pw}W`;
+          } else if (svWup > 0) {
+            fasTel.textContent = `${chTag} · 原厂观测预热 (${svWup}s) · 功率 ${pw}W`;
+          } else {
+            const rsn = rsnMap[Number(s.sv_limit_reason || 0)] || '';
+            const extNum = Number(s.sv_ext_heat || 0);
+            const ext = extNum === 1 ? ' · ⚠️ 游戏SoC外热' : (extNum === 2 ? ' · ⚠️ 散热受限' : '');
+            const rsnTxt = rsn ? ` · [${rsn}]` : '';
+            fasTel.textContent = `${chTag} · 温升 ${Number(sl) > 0 ? '+' : ''}${sl}°C/分 · 功率 ${pw}W${rsnTxt}${ext}`;
+          }
         } else {
           fasTel.textContent = `${chTag} · 自动屏蔽外部软限流（严格保留旁路充电与红线）`;
         }
@@ -2790,19 +2937,24 @@ async function chgSysCtrl(act) {
   }
 }
 
+let _sysSvLogBusy = false;
+
 async function sysToggleSvLog(kind, checked) {
   const sw = $(kind === 'debug' ? 'svDebugLogSwitch' : 'svFasLogSwitch');
   const dbg = $('svDebugLogSwitch')?.checked ? 1 : 0;
   const flog = $('svFasLogSwitch')?.checked ? 1 : 0;
+  _sysSvLogBusy = true;
   try {
     const out = await chgKsuExec(`sh "${CHG_CTL}" svooc_tune_set_log ${dbg} ${flog}`);
     if (out && out.includes('ERR:')) throw new Error(out.trim());
     const name = kind === 'debug' ? '内核调试日志 (dmesg)' : 'FAS 内存环日志';
     toast(`${name}已${checked ? '开启' : '关闭'}`);
-    await chgRefreshStatus();
   } catch (e) {
     if (sw) sw.checked = !checked;
     toast('日志开关更新失败: ' + e.message);
+  } finally {
+    _sysSvLogBusy = false;
+    await chgRefreshStatus();
   }
 }
 
@@ -3537,7 +3689,7 @@ function chgUpdateSourceBtns() {
 
 async function chgReloadSource(mode) {
   if (mode === chgSourceMode && !chgIsDirty) return;
-  if (chgIsDirty && !confirm('当前有未保存的修改，切换配置源将丢失修改，确定切换吗？')) {
+  if (chgIsDirty && !(await uiConfirm('当前有未保存的修改，切换配置源将丢失修改，确定切换吗？', '放弃修改'))) {
     return;
   }
   await chgLoadFile(chgCurrentFile, mode);
@@ -3595,9 +3747,9 @@ async function chgLoadFile(name, mode = chgSourceMode) {
   }
 }
 
-function chgSwitchFile(name) {
+async function chgSwitchFile(name) {
   if (name === chgCurrentFile) return;
-  if (chgIsDirty && !confirm('当前有未保存的修改，切换模式将丢失修改，确定切换吗？')) {
+  if (chgIsDirty && !(await uiConfirm('当前有未保存的修改，切换模式将丢失修改，确定切换吗？', '放弃修改'))) {
     return;
   }
   chgLoadFile(name, chgSourceMode);
@@ -3727,6 +3879,97 @@ function svReadDeci(id, fallback) {
   return Math.round(n * 10);
 }
 
+function updateRangeGuide(guideId, val, minVal, midVal, maxVal, labels) {
+  const guide = $(guideId);
+  if (!guide || !Number.isFinite(val)) return;
+  const span = Math.max(maxVal - minVal, 0.001);
+  const midPct = Math.max(5, Math.min(95, ((midVal - minVal) / span) * 100));
+  const curPct = Math.max(0, Math.min(100, ((val - minVal) / span) * 100));
+  const relaxDir = guide.dataset.relaxDir === 'left' ? 'left' : 'right';
+  const diff = val - midVal;
+
+  let state = 'neutral';
+  if (Math.abs(diff) >= 0.001) {
+    const isRelax = (relaxDir === 'right' && diff > 0) || (relaxDir === 'left' && diff < 0);
+    state = isRelax ? 'relax' : 'cool';
+  }
+  guide.dataset.state = state;
+
+  const midEl = guide.querySelector('.offset-guide-mid');
+  if (midEl) midEl.style.left = `${midPct.toFixed(1)}%`;
+
+  const bar = guide.querySelector('.offset-guide-bar');
+  if (bar) {
+    bar.style.background = relaxDir === 'left'
+      ? `linear-gradient(90deg, var(--guide-relax-soft) 0%, var(--md-surface-container-highest) ${midPct.toFixed(1)}%, var(--guide-cool-soft) 100%)`
+      : `linear-gradient(90deg, var(--guide-cool-soft) 0%, var(--md-surface-container-highest) ${midPct.toFixed(1)}%, var(--guide-relax-soft) 100%)`;
+  }
+
+  const fill = guide.querySelector('.offset-guide-fill');
+  if (fill) {
+    if (curPct > midPct) {
+      fill.style.left = `${midPct.toFixed(1)}%`;
+      fill.style.width = `${(curPct - midPct).toFixed(1)}%`;
+    } else if (curPct < midPct) {
+      fill.style.left = `${curPct.toFixed(1)}%`;
+      fill.style.width = `${(midPct - curPct).toFixed(1)}%`;
+    } else {
+      fill.style.left = `${midPct.toFixed(1)}%`;
+      fill.style.width = '0%';
+    }
+  }
+
+  const leftEl = guide.querySelector('.offset-guide-left');
+  const rightEl = guide.querySelector('.offset-guide-right');
+  if (leftEl) leftEl.classList.toggle('is-active', diff < -0.001);
+  if (rightEl) rightEl.classList.toggle('is-active', diff > 0.001);
+
+  const stateEl = guide.querySelector('.offset-guide-state');
+  if (stateEl) {
+    if (labels && labels.custom) stateEl.textContent = labels.custom;
+    else if (state === 'cool') stateEl.textContent = (labels && labels.cool) || '当前：保守';
+    else if (state === 'relax') stateEl.textContent = (labels && labels.relax) || '当前：激进';
+    else stateEl.textContent = (labels && labels.neutral) || '均衡';
+  }
+}
+
+function svUpdateSliderHints() {
+  const tgt = parseFloat($('svTargetTempInput')?.value);
+  updateRangeGuide('svTargetTempGuide', tgt, 35, 43, 47, {
+    cool: '当前：保守',
+    relax: '当前：激进 (>43°C)',
+    neutral: '均衡 (43°C)'
+  });
+
+  const safe = parseFloat($('svSafeTempInput')?.value);
+  updateRangeGuide('svSafeTempGuide', safe, 35, 48, 52, {
+    cool: '当前：保守',
+    relax: '当前：激进 (>48°C)',
+    neutral: '均衡 (48°C)'
+  });
+
+  const batt = parseFloat($('svBattTempInput')?.value);
+  updateRangeGuide('svBattTempGuide', batt, 38, 48, 52, {
+    cool: '当前：保守',
+    relax: '当前：激进 (>48°C)',
+    neutral: '均衡 (48°C)'
+  });
+
+  const cool = parseFloat($('svCoolHystInput')?.value);
+  updateRangeGuide('svCoolHystGuide', cool, 0, 1.5, 5, {
+    cool: '当前：保守 (>1.5°C)',
+    relax: cool <= 0 ? '当前：已关闭' : '当前：激进',
+    neutral: '均衡 (1.5°C)'
+  });
+
+  const soc = parseFloat($('svStopSocInput')?.value);
+  updateRangeGuide('svStopSocGuide', soc, 50, 70, 80, {
+    cool: '当前：保守',
+    relax: '当前：激进 (>70%)',
+    neutral: '均衡 (70%)'
+  });
+}
+
 function svSyncCutoffSlider(sliderId, inputId, val, fromSlider) {
   _svTuneUserEditing = true;
   const sl = $(sliderId);
@@ -3738,9 +3981,11 @@ function svSyncCutoffSlider(sliderId, inputId, val, fromSlider) {
     if (sl && Number.isFinite(n)) {
       const mn = parseFloat(sl.min);
       const mx = parseFloat(sl.max);
-      if (n >= mn && n <= mx) sl.value = String(n);
+      /* 仅将滑块视觉位置贴边，绝不截断或拦截输入框中超出滑块范围的合法数值 */
+      sl.value = String(Math.max(mn, Math.min(mx, n)));
     }
   }
+  svUpdateSliderHints();
   chgMarkPending();
 }
 
@@ -3759,7 +4004,7 @@ function svSetCtrlMode(mode, userAction) {
   if (probeBox) probeBox.style.display = m === 0 ? 'flex' : 'none';
   if (userAction) {
     _svTuneUserEditing = true;
-    chgMarkPending();
+    chgImmediateSwitchApply();
   }
 }
 
@@ -3832,13 +4077,14 @@ async function svoocTuneApplyCore(forceEnable, silent) {
   const battT = svReadDeci('svBattTempInput');
   const coolHyst = $('svCoolHystInput') ? svReadDeci('svCoolHystInput') : 10;
   const stopSoc = parseInt($('svStopSocInput')?.value, 10);
-  const apMax = svReadDeci('svApMaxInput');
+  // 默认开启主板温区放行上限 78.0°C (780 = 0.1°C 口径)
+  const apMax = 780;
   const bypassLed = $('svBypassLedSwitch')?.checked ? 1 : 0;
   const bypassSmart = $('svBypassSmartSwitch') ? ($('svBypassSmartSwitch').checked ? 1 : 0) : 1;
-  const bypassFull = $('svBypassFullSwitch') ? ($('svBypassFullSwitch').checked ? 1 : 0) : 1;
+  const bypassFull = $('svBypassFullSwitch') ? ($('svBypassFullSwitch').checked ? 1 : 0) : 0;
   const debugLog = $('svDebugLogSwitch') ? ($('svDebugLogSwitch').checked ? 1 : 0) : 0;
   const fasLog = $('svFasLogSwitch') ? ($('svFasLogSwitch').checked ? 1 : 0) : 0;
-  const relaxCurMax = $('svRelaxCurMaxSwitch') ? ($('svRelaxCurMaxSwitch').checked ? 1 : 0) : 0;
+  const relaxCurMax = 1;
   const ctrlMode = 1; // HIDE_PROBE_MODE: 部署恒为 FAS
   const targetT = $('svTargetTempInput') ? svReadDeci('svTargetTempInput') : 440;
   const pidProf = $('svPidProfileSelect') ? parseInt($('svPidProfileSelect').value, 10) : 2;
@@ -3847,23 +4093,15 @@ async function svoocTuneApplyCore(forceEnable, silent) {
   if (!/^[0-9:,]+$/.test(steps)) {
     throw new Error('阶梯格式错误（壳温单位 0.1°C），示例: 405:22,415:18,425:15,435:12');
   }
-  if ([hold, hyst, slope, safeT, battT, coolHyst, stopSoc, apMax, targetT, pidProf, protoMode].some(v => isNaN(v))) {
+  if ([hold, hyst, slope, safeT, battT, coolHyst, stopSoc, apMax, targetT, pidProf, protoMode].some(v => !Number.isFinite(v))) {
     throw new Error('请填写完整的安全截止参数');
   }
-  // 与内核 clamp 边界保持一致，超界直接拦下而不是让它静默截断后与 UI 显示不一致
+  // 前端不做滑块区间拦截，允许直接输入超出滑块范围的合法数值；仅校验非负与枚举合法性
   const svRangeErrs = [];
-  if (hyst < 1 || hyst > 30) svRangeErrs.push(`升档降温滞回需在 0.1~3.0°C (当前 ${svDeciToStr(hyst)})`);
-  if (slope < 1 || slope > 100) svRangeErrs.push(`前瞻最大温升需在 0.1~10.0°C/分 (当前 ${svDeciToStr(slope)})`);
-  if (safeT < 350 || safeT > 500) svRangeErrs.push(`壳温退回红线需在 35.0~50.0°C (当前 ${svDeciToStr(safeT)})`);
-  if (battT < 380 || battT > 520) svRangeErrs.push(`电芯退回红线需在 38.0~52.0°C (当前 ${svDeciToStr(battT)})`);
-  if (coolHyst < 0 || coolHyst > 100) svRangeErrs.push(`过温冷却回差需在 0.0~10.0°C (当前 ${svDeciToStr(coolHyst)})`);
-  if (targetT < 350 || targetT > 470) svRangeErrs.push(`目标稳态温度需在 35.0~47.0°C (当前 ${svDeciToStr(targetT)})`);
-  if (targetT > safeT - 5) svRangeErrs.push(`目标稳态温度需至少低于壳温截止红线 0.5°C`);
+  if ([hold, hyst, slope, safeT, battT, coolHyst, targetT].some(v => v < 0)) svRangeErrs.push('温度与滞回参数不能为负数');
   if (pidProf < 0 || pidProf > 2) svRangeErrs.push(`闭环阻尼档位非法 (${pidProf})`);
   if (protoMode < 0 || protoMode > 4) svRangeErrs.push(`快充协议模式非法 (${protoMode})`);
-  if (hold < 2 || hold > 120) svRangeErrs.push(`升档稳态等待需在 2~120 秒 (当前 ${hold})`);
-  if (stopSoc < 1 || stopSoc > 100) svRangeErrs.push(`高电量退回需在 1~100% (当前 ${stopSoc})`);
-  if (apMax !== 0 && (apMax < 450 || apMax > 750)) svRangeErrs.push(`主板温区放行上限需为 0(关闭) 或 45.0~75.0°C (当前 ${svDeciToStr(apMax)})`);
+  if (stopSoc < 1 || stopSoc > 80) svRangeErrs.push(`高电量退回需在 1~80% (当前 ${stopSoc})`);
   if (svRangeErrs.length) {
     throw new Error(svRangeErrs.join('；'));
   }
@@ -4013,6 +4251,27 @@ function chgMarkPending() {
   syncFabState();
 }
 
+async function chgImmediateSwitchApply() {
+  _svTuneUserEditing = true;
+  if (chgIsBusy) {
+    _chgSwitchesDirty = true;
+    syncFabState();
+    return;
+  }
+  chgSetBusy(true);
+  try {
+    await svoocTuneApplyCore(undefined, false);
+    _chgSwitchesDirty = false;
+  } catch (e) {
+    _chgSwitchesDirty = true;
+    toast('切换失败: ' + e.message);
+  } finally {
+    chgSetBusy(false);
+    syncFabState();
+    await chgRefreshStatus();
+  }
+}
+
 async function sysRefreshCpulimit() {
   try {
     const out = await chgKsuExec(`sh "${CHG_CTL}" other_status`);
@@ -4084,9 +4343,9 @@ async function chgSaveAndReload() {
       }
     }
 
+    let svApplied = true;
     const svCard = $('svoocTuneCard');
     if (svCard && svCard.style.display !== 'none') {
-      let svApplied = true;
       let svErr = '';
       try {
         await svoocTuneApplyCore(undefined, true);
@@ -4102,7 +4361,7 @@ async function chgSaveAndReload() {
 
     chgIsDirty = false;
     _chgSwitchesDirty = false;
-    _svTuneUserEditing = false;
+    if (svApplied) _svTuneUserEditing = false;
     await chgLoadFile(chgCurrentFile, 'current');
     await chgRefreshStatus();
   } catch (e) {
@@ -4115,7 +4374,7 @@ async function chgSaveAndReload() {
 
 async function chgRestoreFile() {
   if (chgIsBusy) return;
-  if (!confirm(`确定将 ${chgCurrentFile} 恢复为官方默认配置并重启充电服务吗？`)) return;
+  if (!(await uiConfirm(`确定将 ${chgCurrentFile} 恢复为官方默认配置并重启充电服务吗？`, '恢复默认配置'))) return;
   chgSetBusy(true);
   try {
     await chgKsuExec(`sh "${CHG_CTL}" restore "${chgCurrentFile}"`);
@@ -4428,3 +4687,815 @@ function closeWelcomeModal() {
     openWelcomeModal();
   }
 })();
+
+/* ==================== 充电曲线记录与 FAS 决策回放 (高性能 Canvas 时序引擎) ==================== */
+let chgRecRows = [];
+let chgRecKeyIndices = [];
+let chgRecSelectedIdx = -1;
+let chgRecSessions = [];
+let chgRecActiveSession = '';
+let chgRecLastNewestSession = '';
+let chgRecLoadSeq = 0;
+const CHG_REC_METRICS_KEY = 'horae_chg_rec_metrics_v1';
+const chgRecMetrics = { pwr: true, curr: true, vbat: false, soc: false, btemp: true };
+
+/* 视口状态：viewStart / viewEnd 为数据索引区间 [0, n-1]，支持按钮缩放、双指缩放/平移与单指滑动十字准星 */
+let chgRecViewStart = 0;
+let chgRecViewEnd = 0;
+let chgRecCanvasInited = false;
+let chgRecPlotBox = { l: 40, r: 38, t: 16, b: 24, w: 300, h: 220 };
+
+/* 从 localStorage 恢复曲线显示项，并同步顶部 5 个切换按钮高亮态 */
+function chgRecLoadSavedMetrics() {
+  try {
+    const raw = localStorage.getItem(CHG_REC_METRICS_KEY);
+    if (raw) {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === 'object') {
+        ['pwr', 'curr', 'vbat', 'soc', 'btemp'].forEach(k => {
+          if (typeof obj[k] === 'boolean') chgRecMetrics[k] = obj[k];
+        });
+      }
+    }
+  } catch (_) {}
+  chgRecSyncMetricButtons();
+}
+
+function chgRecSaveMetrics() {
+  try {
+    localStorage.setItem(CHG_REC_METRICS_KEY, JSON.stringify(chgRecMetrics));
+  } catch (_) {}
+}
+
+function chgRecSyncMetricButtons() {
+  const wrap = $('chgRecMetricToggles');
+  if (!wrap) return;
+  wrap.querySelectorAll('button[data-m]').forEach(btn => {
+    const k = btn.getAttribute('data-m');
+    if (k && k in chgRecMetrics) {
+      btn.classList.toggle('tonal-primary', !!chgRecMetrics[k]);
+    }
+  });
+}
+
+function chgRecUpdateMetaBar() {
+  const metaEl = $('chgRecCurrentMeta');
+  if (!metaEl) return;
+  const cur = chgRecSessions.find(x => x.fn === chgRecActiveSession) || chgRecSessions[0];
+  if (!cur) {
+    metaEl.textContent = '暂无充电记录 · 连接充电器后自动采样（拔电零写入）';
+    return;
+  }
+  metaEl.textContent = `${chgRecFmtDateTime(cur.t0)}~${chgRecFmtTime(cur.t1)} · ${cur.s0}%→${cur.s1}% · 峰值 ${cur.maxp}W (${cur.proto || 'DCP'})`;
+}
+
+const FAS_LIMIT_LABELS = {
+  0: ['全速拉升 / 冷区无限制', 'ok'],
+  1: ['壳温回路主导限流', 'warn'],
+  2: ['电芯温度回路主导限流', 'warn'],
+  3: ['主板温升软护栏锁升', 'warn'],
+  4: ['外部热源 / 散热恶化锁升', 'warn'],
+  5: ['高压恒压段 / 四级软刹', 'warn'],
+  6: ['触及硬红线或异常，退回原厂', 'err'],
+};
+const FAS_EXT_LABELS = { 0: '无外热', 1: 'SoC 高负载外热', 2: '环境/厚壳散热恶化' };
+
+function chgRecFmtTime(ts) {
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return '--:--:--';
+  const d = new Date(n * 1000);
+  const pad = x => String(x).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function chgRecFmtShortTime(ts) {
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return '--:--';
+  const d = new Date(n * 1000);
+  const pad = x => String(x).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function chgRecFmtDateTime(ts) {
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return '--';
+  const d = new Date(n * 1000);
+  const pad = x => String(x).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function chgRecToggle(on) {
+  const sw = $('chgRecSwitch');
+  try {
+    const r = await chgKsuExec(`sh "${CHG_CTL}" rec_toggle ${on ? 1 : 0}`);
+    if (!r || r.includes('ERR:')) throw new Error((r || '无响应').trim());
+    toast(on ? '已开启充电记录守护进程' : '已关闭充电记录守护进程');
+    await chgRecRefreshStatusOnly(r);
+  } catch (e) {
+    if (sw) sw.checked = !on;
+    toast('守护进程切换失败: ' + (e && e.message ? e.message : '未知错误'));
+    await chgRecRefreshStatusOnly();
+  }
+}
+
+async function chgRecRefreshStatusOnly(raw) {
+  const txt = raw || await chgKsuExec(`sh "${CHG_CTL}" rec_status`).catch(() => '');
+  const en = /\benabled=1\b/.test(txt);
+  const run = /\brunning=1\b/.test(txt);
+  const sw = $('chgRecSwitch');
+  if (sw) sw.checked = en;
+  const b = $('chgRecStateBadge');
+  if (b) {
+    if (!en) { b.textContent = '已关闭'; b.className = 'pill'; }
+    else if (run) { b.textContent = '守护运行中'; b.className = 'pill ok'; }
+    else { b.textContent = '待机'; b.className = 'pill warn'; }
+  }
+}
+
+function chgRecOpenModal() {
+  chgRecRenderModalList();
+  const m = $('chgRecModal');
+  if (m) m.classList.add('open');
+}
+
+function chgRecCloseModal() {
+  const m = $('chgRecModal');
+  if (m) m.classList.remove('open');
+}
+
+function chgRecRenderModalList() {
+  const title = $('chgRecModalTitle');
+  if (title) title.textContent = `充电记录 (${chgRecSessions.length})`;
+  const list = $('chgRecModalList');
+  if (!list) return;
+  if (!chgRecSessions.length) {
+    list.innerHTML = '<div style="text-align:center;padding:36px 12px;color:var(--md-on-surface-variant);font-size:13px">暂无充电记录；连接充电器后会自动记录</div>';
+    return;
+  }
+  const escH = s => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  list.innerHTML = chgRecSessions.map(it => {
+    const active = it.fn === chgRecActiveSession ? ' active' : '';
+    const fnAttr = escH(it.fn);
+    return `
+      <div class="rec-session-item${active}" data-rec-act="select" data-rec-fn="${fnAttr}">
+        <div style="min-width:0;flex:1">
+          <div style="font-size:13.5px;font-weight:700;color:var(--md-on-surface)">${escH(chgRecFmtDateTime(it.t0))} ~ ${escH(chgRecFmtTime(it.t1))}</div>
+          <div style="font-size:11.5px;color:var(--md-on-surface-variant);margin-top:2px">
+            电量 ${escH(it.s0)}% → ${escH(it.s1)}% · 峰值 ${escH(it.maxp)}W · ${escH(it.proto || 'DCP')} · ${escH(it.cnt)} 点
+          </div>
+        </div>
+        <button type="button" class="sm error-tonal" style="flex-shrink:0" data-rec-act="del" data-rec-fn="${fnAttr}">删除</button>
+      </div>
+    `;
+  }).join('');
+  list.querySelectorAll('[data-rec-act="select"]').forEach(row => {
+    row.onclick = () => chgRecSelectSession(row.getAttribute('data-rec-fn') || '');
+  });
+  list.querySelectorAll('[data-rec-act="del"]').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      chgRecDeleteSession(btn.getAttribute('data-rec-fn') || '');
+    };
+  });
+}
+
+async function chgRecSelectSession(fn) {
+  chgRecActiveSession = fn;
+  chgRecUpdateMetaBar();
+  chgRecRenderModalList();
+  chgRecCloseModal();
+  await chgRecLoadSession(fn);
+}
+
+/* 汇总统计：平均功率、峰值功率、充入电量/总耗时、最高温度 */
+function chgRecUpdateSummary() {
+  const elAvg = $('chgRecStatAvgP');
+  const elMax = $('chgRecStatMaxP');
+  const elDur = $('chgRecStatDur');
+  const elT   = $('chgRecStatMaxT');
+  if (!chgRecRows.length) {
+    if (elAvg) elAvg.textContent = '--';
+    if (elMax) elMax.textContent = '--';
+    if (elDur) elDur.textContent = '--';
+    if (elT)   elT.textContent = '--';
+    return;
+  }
+  let sumP = 0, maxP = 0, maxBT = 0, maxST = 0;
+  for (const r of chgRecRows) {
+    sumP += r.pwr;
+    if (r.pwr > maxP) maxP = r.pwr;
+    if (r.btemp > maxBT) maxBT = r.btemp;
+    if (r.stemp > maxST) maxST = r.stemp;
+  }
+  const avgP = sumP / chgRecRows.length;
+  const first = chgRecRows[0];
+  const last = chgRecRows[chgRecRows.length - 1];
+  const durSec = Math.max(0, last.ts - first.ts);
+  const durMin = Math.round(durSec / 60);
+  const dSoc = last.soc - first.soc;
+  const durTxt = durMin >= 1 ? `${durMin}分` : `${durSec}秒`;
+  if (elAvg) elAvg.textContent = `${avgP.toFixed(1)}W`;
+  if (elMax) elMax.textContent = `${maxP.toFixed(1)}W`;
+  if (elDur) elDur.textContent = `${dSoc >= 0 ? '+' : ''}${dSoc}% / ${durTxt}`;
+  if (elT) elT.textContent = `${Math.max(maxBT, maxST).toFixed(1)}°C`;
+}
+
+async function chgRecRefresh() {
+  chgRecInitCanvasEvents();
+  chgRecLoadSavedMetrics();
+  await chgRecRefreshStatusOnly();
+  const listRaw = await chgKsuExec(`sh "${CHG_CTL}" rec_list`).catch(() => '');
+  const lines = String(listRaw || '').trim().split('\n').filter(l => l.includes('|'));
+  chgRecSessions = lines.map(l => {
+    const [fn, t0, t1, cnt, maxp, s0, s1, proto] = l.split('|');
+    return { fn, t0, t1, cnt, maxp, s0, s1, proto };
+  });
+  if (!chgRecSessions.length) {
+    chgRecActiveSession = '';
+    chgRecLastNewestSession = '';
+    chgRecRows = [];
+    chgRecKeyIndices = [];
+    chgRecSelectedIdx = -1;
+    chgRecViewStart = 0;
+    chgRecViewEnd = 0;
+    chgRecUpdateMetaBar();
+    chgRecUpdateSummary();
+    chgRecRenderSvg();
+    chgRecRenderNodeDetail(-1);
+    chgRecRenderModalList();
+    return;
+  }
+  /*
+   * 新充电会话自动跟进：
+   * 只要检测到产生了比上次已知更新的记录文件（newest !== chgRecLastNewestSession），
+   * 自动切换至最新会话，避免仍停留在上一次充电记录中需手动切换。
+   */
+  const newest = chgRecSessions[0].fn;
+  const hasNewSession = !!(chgRecLastNewestSession && newest !== chgRecLastNewestSession);
+  if (!chgRecActiveSession || hasNewSession || !chgRecSessions.some(x => x.fn === chgRecActiveSession)) {
+    chgRecActiveSession = newest;
+    if (hasNewSession) toast('检测到新充电记录，已自动切换');
+  }
+  chgRecLastNewestSession = newest;
+  chgRecUpdateMetaBar();
+  chgRecRenderModalList();
+  await chgRecLoadSession(chgRecActiveSession);
+}
+
+async function chgRecLoadSession(name) {
+  if (!name) return;
+  const seq = ++chgRecLoadSeq;
+  const raw = await chgKsuExec(`sh "${CHG_CTL}" rec_read "${name}"`).catch(() => '');
+  if (seq !== chgRecLoadSeq) return;
+  const lines = String(raw || '').trim().split('\n').filter(Boolean);
+  const rows = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (i === 0 && lines[i].startsWith('ts\t')) continue;
+    const c = lines[i].split('\t');
+    if (c.length < 13) continue;
+    rows.push({
+      ts: Number(c[0]) || 0,
+      soc: Number(c[1]) || 0,
+      vbat: (Number(c[2]) || 0) / 1000,
+      curr: Math.abs(Number(c[3]) || 0) / 1000,
+      pwr: Math.abs(Number(c[4]) || 0),
+      btemp: (Number(c[5]) || 0) / 10,
+      stemp: (Number(c[6]) || 0) / 10,
+      fasOut: Number(c[7]) || 0,
+      fasLim: Number(c[8]) || 0,
+      fasExt: Number(c[9]) || 0,
+      fasEn: Number(c[10]) || 0,
+      fasTgt: (Number(c[11]) || 0) / 10,
+      proto: c[12] || 'DCP',
+      reasons: [],
+    });
+  }
+  chgRecRows = rows;
+  const keys = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const reasons = [];
+    if (i === 0) reasons.push('充电开始');
+    else if (i === rows.length - 1) reasons.push('最近采样');
+    else {
+      const p = rows[i - 1];
+      if (r.fasLim !== p.fasLim) reasons.push('FAS 策略切换');
+      if (r.fasExt !== p.fasExt) reasons.push('外热状态变化');
+      if (r.fasEn !== p.fasEn) reasons.push(r.fasEn ? 'FAS 接管开启' : 'FAS 退回原厂');
+      if (r.proto !== p.proto) reasons.push(`协议切换(${r.proto})`);
+      if (Math.abs(r.pwr - p.pwr) >= 8) reasons.push('功率阶跃');
+    }
+    if (reasons.length) {
+      r.reasons = reasons;
+      keys.push(i);
+    }
+  }
+  chgRecKeyIndices = keys;
+  chgRecViewStart = 0;
+  chgRecViewEnd = Math.max(0, rows.length - 1);
+  chgRecSelectedIdx = rows.length ? rows.length - 1 : -1;
+  chgRecUpdateZoomLbl();
+  chgRecUpdateSummary();
+  chgRecRenderSvg();
+  chgRecRenderNodeDetail(chgRecSelectedIdx);
+}
+
+async function chgRecDeleteSession(name) {
+  if (!name) return;
+  if (!(await uiConfirm(`确认删除这条充电记录？\n${name}`, '删除充电记录'))) return;
+  await chgKsuExec(`sh "${CHG_CTL}" rec_del "${name}"`).catch(() => '');
+  toast('已删除该条充电记录');
+  if (chgRecActiveSession === name) chgRecActiveSession = '';
+  await chgRecRefresh();
+}
+
+async function chgRecClear() {
+  if (!(await uiConfirm('确认清空全部充电记录日志？', '清空充电记录'))) return;
+  await chgKsuExec(`sh "${CHG_CTL}" rec_clear`).catch(() => '');
+  toast('已清空充电记录');
+  await chgRecRefresh();
+}
+
+function chgRecToggleMetric(m, btn) {
+  chgRecMetrics[m] = !chgRecMetrics[m];
+  if (btn) btn.classList.toggle('tonal-primary', chgRecMetrics[m]);
+  chgRecSaveMetrics();
+  chgRecRenderSvg();
+}
+
+function chgRecUpdateZoomLbl() {
+  const lbl = $('chgRecZoomLbl');
+  if (!lbl) return;
+  const total = Math.max(1, chgRecRows.length - 1);
+  const span = Math.max(1, chgRecViewEnd - chgRecViewStart);
+  const z = total / span;
+  lbl.textContent = `${z.toFixed(1)}x`;
+}
+
+function chgRecResetZoom() {
+  chgRecViewStart = 0;
+  chgRecViewEnd = Math.max(0, chgRecRows.length - 1);
+  chgRecUpdateZoomLbl();
+  chgRecRenderSvg();
+}
+
+function chgRecZoom(factor, anchorIdx) {
+  const n = chgRecRows.length;
+  if (n <= 4) return;
+  const curSpan = Math.max(4, chgRecViewEnd - chgRecViewStart);
+  const newSpan = Math.max(4, Math.min(n - 1, Math.round(curSpan / factor)));
+  const center = (typeof anchorIdx === 'number' && anchorIdx >= 0)
+    ? anchorIdx
+    : (chgRecSelectedIdx >= chgRecViewStart && chgRecSelectedIdx <= chgRecViewEnd
+      ? chgRecSelectedIdx
+      : Math.round((chgRecViewStart + chgRecViewEnd) / 2));
+  const ratio = (center - chgRecViewStart) / Math.max(1, curSpan);
+  let ns = Math.round(center - ratio * newSpan);
+  let ne = ns + newSpan;
+  if (ns < 0) { ns = 0; ne = newSpan; }
+  if (ne > n - 1) { ne = n - 1; ns = Math.max(0, ne - newSpan); }
+  chgRecViewStart = ns;
+  chgRecViewEnd = ne;
+  chgRecUpdateZoomLbl();
+  chgRecRenderSvg();
+}
+
+function chgRecStepEvent(dir) {
+  if (!chgRecKeyIndices.length) return;
+  let target = chgRecKeyIndices[0];
+  if (dir > 0) {
+    target = chgRecKeyIndices.find(i => i > chgRecSelectedIdx);
+    if (target === undefined) target = chgRecKeyIndices[chgRecKeyIndices.length - 1];
+  } else {
+    for (let k = chgRecKeyIndices.length - 1; k >= 0; k--) {
+      if (chgRecKeyIndices[k] < chgRecSelectedIdx) { target = chgRecKeyIndices[k]; break; }
+    }
+  }
+  chgRecSelectNode(target);
+  /* 若目标事件在当前缩放视口外，自动平移视口居中显示 */
+  if (target < chgRecViewStart || target > chgRecViewEnd) {
+    const span = Math.max(4, chgRecViewEnd - chgRecViewStart);
+    let ns = Math.max(0, target - Math.floor(span / 2));
+    let ne = Math.min(chgRecRows.length - 1, ns + span);
+    ns = Math.max(0, ne - span);
+    chgRecViewStart = ns;
+    chgRecViewEnd = ne;
+    chgRecRenderSvg();
+  }
+}
+
+function chgRecSelectNode(idx) {
+  if (idx < 0 || idx >= chgRecRows.length) return;
+  chgRecSelectedIdx = idx;
+  chgRecRenderSvg();
+  chgRecRenderNodeDetail(idx);
+}
+
+function chgRecRenderNodeDetail(idx) {
+  const box = $('chgRecNodeDetail');
+  if (!box) return;
+  if (idx < 0 || !chgRecRows[idx]) {
+    box.innerHTML = '暂无采样数据；连接充电器后守护进程会自动记录';
+    return;
+  }
+  const r = chgRecRows[idx];
+  const [limText, limCls] = FAS_LIMIT_LABELS[r.fasLim] || [`策略码 ${r.fasLim}`, ''];
+  const extText = FAS_EXT_LABELS[r.fasExt] || `外热(${r.fasExt})`;
+  const reasonTag = r.reasons && r.reasons.length
+    ? `<span class="badge-tonal" style="font-size:10px;padding:1px 6px;margin-left:6px">${r.reasons.join(' · ')}</span>`
+    : '';
+  const fasState = r.fasEn === 1
+    ? `<span class="pill ${limCls || 'ok'}" style="font-size:10.5px;padding:1px 7px">FAS 接管 · ${limText}</span>`
+    : `<span class="pill" style="font-size:10.5px;padding:1px 7px">未接管 / 原厂控制</span>`;
+
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+      <div style="font-weight:700;color:var(--md-on-surface)">${chgRecFmtTime(r.ts)} · ${r.proto} <span style="font-weight:400;opacity:0.7">(#${idx + 1}/${chgRecRows.length})</span>${reasonTag}</div>
+      ${fasState}
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:11.5px;color:var(--md-on-surface)">
+      <div>功率 <b style="color:#ef4444">${r.pwr.toFixed(1)} W</b></div>
+      <div>电流 <b style="color:#3b82f6">${r.curr.toFixed(2)} A</b></div>
+      <div>电压 <b style="color:#8b5cf6">${r.vbat.toFixed(3)} V</b></div>
+      <div>电量 <b style="color:#22c55e">${r.soc}%</b></div>
+      <div>电池 <b style="color:#f97316">${r.btemp.toFixed(1)}°C</b></div>
+      <div>壳温 <b>${r.stemp > 0 ? r.stemp.toFixed(1) + '°C' : '--'}</b></div>
+    </div>
+    <div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--md-outline-variant);font-size:11.5px">
+      FAS 目标电流: <b>${r.fasOut > 0 ? (r.fasOut / 1000).toFixed(2) + ' A' : '--'}</b> ·
+      目标控温: <b>${r.fasTgt > 0 ? r.fasTgt.toFixed(1) + '°C' : '--'}</b> ·
+      外热判定: <b>${extText}</b>
+    </div>
+  `;
+}
+
+/* 绑定 Canvas 手指滑动十字准星与双指捏合缩放 */
+function chgRecInitCanvasEvents() {
+  if (chgRecCanvasInited) return;
+  const cvs = $('chgRecCanvas');
+  if (!cvs) return;
+  chgRecCanvasInited = true;
+
+  const ptrs = new Map();
+  let pinchDist0 = 0;
+  let pinchMidX0 = 0;
+
+  const clientXToIdx = (clientX) => {
+    const rect = cvs.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const { l, w } = chgRecPlotBox;
+    const frac = Math.max(0, Math.min(1, (x - l) / Math.max(1, w)));
+    const span = Math.max(0, chgRecViewEnd - chgRecViewStart);
+    return Math.max(0, Math.min(chgRecRows.length - 1, Math.round(chgRecViewStart + frac * span)));
+  };
+
+  cvs.addEventListener('pointerdown', (e) => {
+    if (!chgRecRows.length) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { cvs.setPointerCapture(e.pointerId); } catch (_) {}
+    if (ptrs.size === 2) {
+      const a = Array.from(ptrs.values());
+      pinchDist0 = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      pinchMidX0 = (a[0].x + a[1].x) / 2;
+    } else if (ptrs.size === 1) {
+      chgRecSelectNode(clientXToIdx(e.clientX));
+    }
+  });
+
+  cvs.addEventListener('pointermove', (e) => {
+    if (!ptrs.has(e.pointerId) || !chgRecRows.length) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.size === 2 && pinchDist0 > 12) {
+      const a = Array.from(ptrs.values());
+      const dist = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      const midX = (a[0].x + a[1].x) / 2;
+      const ratio = dist / pinchDist0;
+      if (ratio > 1.12 || ratio < 0.89) {
+        chgRecZoom(ratio, clientXToIdx(midX));
+        pinchDist0 = dist;
+        pinchMidX0 = midX;
+      } else if (chgRecViewEnd - chgRecViewStart < chgRecRows.length - 1) {
+        /* 放大状态下支持双指同步左右平移视口 */
+        const dx = midX - pinchMidX0;
+        const span = Math.max(1, chgRecViewEnd - chgRecViewStart);
+        const shift = Math.round((-dx / Math.max(1, chgRecPlotBox.w)) * span);
+        if (shift !== 0) {
+          let ns = Math.max(0, Math.min(chgRecRows.length - 1 - span, chgRecViewStart + shift));
+          chgRecViewStart = ns;
+          chgRecViewEnd = Math.min(chgRecRows.length - 1, ns + span);
+          pinchMidX0 = midX;
+          chgRecRenderSvg();
+        }
+      }
+    } else if (ptrs.size === 1) {
+      const idx = clientXToIdx(e.clientX);
+      if (idx !== chgRecSelectedIdx) chgRecSelectNode(idx);
+    }
+  });
+
+  const endPtr = (e) => {
+    ptrs.delete(e.pointerId);
+    if (ptrs.size < 2) { pinchDist0 = 0; pinchMidX0 = 0; }
+  };
+  cvs.addEventListener('pointerup', endPtr);
+  cvs.addEventListener('pointercancel', endPtr);
+  window.addEventListener('resize', () => {
+    if (getActivePaneId() === 'paneRecords') chgRecRenderSvg();
+  });
+  /* 监听容器真实尺寸变化，解决切 Tab 或隐藏态初次渲染时 clientWidth=0 导致宽度没占满的问题 */
+  if (typeof ResizeObserver === 'function') {
+    const wrap = $('chgRecChartWrap');
+    if (wrap) {
+      const ro = new ResizeObserver(() => {
+        if (wrap.clientWidth > 0 && getActivePaneId() === 'paneRecords') {
+          chgRecRenderSvg();
+        }
+      });
+      ro.observe(wrap);
+    }
+  }
+}
+
+/* 保留原函数名 chgRecRenderSvg 以兼容既有调用，底层切换为高分屏 Canvas 渲染 */
+function chgRecRenderSvg() {
+  const cvs = $('chgRecCanvas');
+  if (!cvs) return;
+  const wrap = $('chgRecChartWrap');
+  const rectW = wrap ? Math.round(wrap.getBoundingClientRect().width) : 0;
+  const rectH = wrap ? Math.round(wrap.getBoundingClientRect().height) : 0;
+  /* 若容器尚处于隐藏态 (width=0)，延后一帧待布局完成后重绘，绝不按 340px 硬渲染 */
+  if (wrap && rectW <= 0) {
+    requestAnimationFrame(() => {
+      if (wrap.getBoundingClientRect().width > 0) chgRecRenderSvg();
+    });
+    return;
+  }
+  const cssW = Math.max(200, rectW || 340);
+  const cssH = Math.max(200, rectH || 260);
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  if (cvs.width !== Math.round(cssW * dpr) || cvs.height !== Math.round(cssH * dpr)) {
+    cvs.width = Math.round(cssW * dpr);
+    cvs.height = Math.round(cssH * dpr);
+  }
+  const ctx = cvs.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  const cs = getComputedStyle(document.documentElement);
+  const colText = (cs.getPropertyValue('--md-on-surface-variant') || '#888').trim();
+  const colGrid = (cs.getPropertyValue('--md-outline-variant') || 'rgba(128,128,128,0.25)').trim();
+  const colPri  = (cs.getPropertyValue('--md-primary') || '#3b82f6').trim();
+
+  if (!chgRecRows.length) {
+    ctx.fillStyle = colText;
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('暂无充电曲线数据', cssW / 2, cssH / 2);
+    return;
+  }
+
+  const sIdx = Math.max(0, Math.min(chgRecRows.length - 1, chgRecViewStart));
+  const eIdx = Math.max(sIdx, Math.min(chgRecRows.length - 1, chgRecViewEnd));
+  const visCount = eIdx - sIdx + 1;
+
+  /* 左右留白压至 2px，Y 轴刻度改绘于网格线上方图内贴边，让曲线真正占满整个容器宽度 */
+  const pad = { l: 2, r: 2, t: 16, b: 22 };
+  const pw = cssW - pad.l - pad.r;
+  const ph = cssH - pad.t - pad.b;
+  chgRecPlotBox = { l: pad.l, r: pad.r, t: pad.t, b: pad.b, w: pw, h: ph };
+
+  const xAt = (i) => pad.l + (visCount <= 1 ? pw / 2 : ((i - sIdx) / (visCount - 1)) * pw);
+
+  /* 1. 绘制 FAS 策略区间背景色带 */
+  for (let i = sIdx; i <= eIdx; i++) {
+    const lim = chgRecRows[i].fasLim;
+    let bg = '';
+    if (lim === 1 || lim === 2 || lim === 3 || lim === 4) bg = 'rgba(245,158,11,0.13)';
+    else if (lim === 5) bg = 'rgba(139,92,246,0.13)';
+    else if (lim === 6) bg = 'rgba(239,68,68,0.15)';
+    if (!bg) continue;
+    const x0 = i === sIdx ? pad.l : (xAt(i - 1) + xAt(i)) / 2;
+    const x1 = i === eIdx ? pad.l + pw : (xAt(i) + xAt(i + 1)) / 2;
+    ctx.fillStyle = bg;
+    ctx.fillRect(x0, pad.t, Math.max(1, x1 - x0), ph);
+  }
+
+  /* 2. 计算可视区间内各指标的合理量程 */
+  let maxPwr = 20, maxCurr = 2, maxTemp = 48, minTemp = 25;
+  for (let i = sIdx; i <= eIdx; i++) {
+    const r = chgRecRows[i];
+    if (r.pwr > maxPwr) maxPwr = r.pwr;
+    if (r.curr > maxCurr) maxCurr = r.curr;
+    if (r.btemp > maxTemp) maxTemp = r.btemp;
+    if (r.btemp < minTemp) minTemp = r.btemp;
+  }
+  maxPwr = Math.ceil(maxPwr / 10) * 10;
+  maxCurr = Math.ceil(maxCurr);
+  maxTemp = Math.ceil((maxTemp + 2) / 5) * 5;
+  minTemp = Math.max(15, Math.floor((minTemp - 2) / 5) * 5);
+
+  const defs = [
+    { key: 'pwr',   color: '#ef4444', min: 0,       max: maxPwr,  unit: 'W', fill: true },
+    { key: 'curr',  color: '#3b82f6', min: 0,       max: maxCurr, unit: 'A', fill: false },
+    { key: 'vbat',  color: '#8b5cf6', min: 3.4,     max: 4.7,     unit: 'V', fill: false },
+    { key: 'soc',   color: '#22c55e', min: 0,       max: 100,     unit: '%', fill: false },
+    { key: 'btemp', color: '#f97316', min: minTemp, max: maxTemp, unit: '°', fill: false },
+  ];
+
+  const leftDef = chgRecMetrics.pwr ? defs[0] : (defs.find(d => chgRecMetrics[d.key]) || defs[0]);
+  const rightDef = chgRecMetrics.btemp && leftDef.key !== 'btemp'
+    ? defs[4]
+    : (defs.find(d => chgRecMetrics[d.key] && d.key !== leftDef.key) || null);
+
+  /* 3. 绘制水平网格与左右双 Y 轴刻度 */
+  ctx.font = '10px sans-serif';
+  ctx.lineWidth = 1;
+  for (let g = 0; g <= 4; g++) {
+    const frac = g / 4;
+    const gy = pad.t + ph * (1 - frac);
+    ctx.strokeStyle = colGrid;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(pad.l, gy);
+    ctx.lineTo(pad.l + pw, gy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const lv = leftDef.min + (leftDef.max - leftDef.min) * frac;
+    ctx.fillStyle = leftDef.color;
+    ctx.textAlign = 'left';
+    ctx.fillText(leftDef.unit === 'V' ? lv.toFixed(1) : `${Math.round(lv)}${leftDef.unit}`, pad.l + 3, gy - 3);
+
+    if (rightDef) {
+      const rv = rightDef.min + (rightDef.max - rightDef.min) * frac;
+      ctx.fillStyle = rightDef.color;
+      ctx.textAlign = 'right';
+      ctx.fillText(rightDef.unit === 'V' ? rv.toFixed(1) : `${Math.round(rv)}${rightDef.unit}`, pad.l + pw - 3, gy - 3);
+    }
+  }
+
+  /* 4. 绘制时间 X 轴刻度（最多 5 个均匀刻度） */
+  ctx.fillStyle = colText;
+  const xTicks = Math.min(5, visCount);
+  for (let k = 0; k < xTicks; k++) {
+    const ti = xTicks <= 1 ? sIdx : Math.round(sIdx + (k / (xTicks - 1)) * (eIdx - sIdx));
+    const tx = xAt(ti);
+    ctx.textAlign = k === 0 ? 'left' : (k === xTicks - 1 ? 'right' : 'center');
+    ctx.fillText(chgRecFmtShortTime(chgRecRows[ti].ts), tx, cssH - 6);
+  }
+
+  /* 5. 绘制各条折线（功率附带淡渐变面积填充） */
+  defs.forEach(d => {
+    if (!chgRecMetrics[d.key]) return;
+    const span = Math.max(d.max - d.min, 0.001);
+    const yAt = (v) => pad.t + ph - Math.max(0, Math.min(1, (v - d.min) / span)) * ph;
+
+    ctx.beginPath();
+    for (let i = sIdx; i <= eIdx; i++) {
+      const px = xAt(i);
+      const py = yAt(chgRecRows[i][d.key]);
+      if (i === sIdx) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = d.color;
+    ctx.lineWidth = d.key === 'pwr' ? 2.2 : 1.8;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    if (d.fill && visCount >= 2) {
+      ctx.lineTo(xAt(eIdx), pad.t + ph);
+      ctx.lineTo(xAt(sIdx), pad.t + ph);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
+      grad.addColorStop(0, 'rgba(239,68,68,0.20)');
+      grad.addColorStop(1, 'rgba(239,68,68,0.01)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+  });
+
+  /* 6. 绘制当前选中点的十字准星与高亮点 */
+  if (chgRecSelectedIdx >= sIdx && chgRecSelectedIdx <= eIdx) {
+    const sx = xAt(chgRecSelectedIdx);
+    ctx.strokeStyle = colPri;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(sx, pad.t);
+    ctx.lineTo(sx, pad.t + ph);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const r = chgRecRows[chgRecSelectedIdx];
+    defs.forEach(d => {
+      if (!chgRecMetrics[d.key]) return;
+      const span = Math.max(d.max - d.min, 0.001);
+      const sy = pad.t + ph - Math.max(0, Math.min(1, (r[d.key] - d.min) / span)) * ph;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+      ctx.fillStyle = d.color;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    });
+  }
+}
+
+/* ==================== 通用自定义异步确认弹窗（替代原生 confirm） ==================== */
+let _uiConfirmResolver = null;
+
+function uiConfirm(message, title) {
+  const modal = $('uiConfirmModal');
+  if (!modal) return Promise.resolve(typeof confirm === 'function' ? confirm(message) : true);
+  if (_uiConfirmResolver) {
+    const prev = _uiConfirmResolver;
+    _uiConfirmResolver = null;
+    prev(false);
+  }
+  const tEl = $('uiConfirmTitle');
+  const mEl = $('uiConfirmMsg');
+  if (tEl) tEl.textContent = title || '确认操作';
+  if (mEl) mEl.textContent = String(message || '');
+  modal.classList.add('open');
+  return new Promise(resolve => {
+    _uiConfirmResolver = resolve;
+  });
+}
+
+function uiConfirmResolve(ok) {
+  const modal = $('uiConfirmModal');
+  if (modal) modal.classList.remove('open');
+  const fn = _uiConfirmResolver;
+  _uiConfirmResolver = null;
+  if (fn) fn(!!ok);
+}
+
+/* ==================== 充电记录前台 5s 静默轮询与切后台生命周期托管 ==================== */
+let _chgRecPollTimer = null;
+let _chgRecPollBusy = false;
+
+async function chgRecPollTick() {
+  if (_chgRecPollBusy || document.hidden || getActivePaneId() !== 'paneRecords') return;
+  const modal = $('chgRecModal');
+  if (modal && modal.classList.contains('open')) return;
+  _chgRecPollBusy = true;
+  try {
+    const prevNewest = chgRecLastNewestSession;
+    const prevActive = chgRecActiveSession;
+    const prevCount = chgRecRows.length;
+    const listRaw = await chgKsuExec(`sh "${CHG_CTL}" rec_list`).catch(() => '');
+    const lines = String(listRaw || '').trim().split('\n').filter(l => l.includes('|'));
+    if (!lines.length) return;
+    const nextSessions = lines.map(l => {
+      const [fn, t0, t1, cnt, maxp, s0, s1, proto] = l.split('|');
+      return { fn, t0, t1, cnt, maxp, s0, s1, proto };
+    });
+    const newest = nextSessions[0].fn;
+    const newestCnt = Number(nextSessions[0].cnt) || 0;
+    const hasNewSession = !!(newest && newest !== prevNewest);
+    const activeGrowing = (prevActive === newest && newestCnt !== prevCount);
+    if (hasNewSession || activeGrowing) {
+      chgRecSessions = nextSessions;
+      if (hasNewSession) {
+        chgRecActiveSession = newest;
+        if (prevNewest) toast('检测到新充电记录，已自动切换');
+      }
+      chgRecLastNewestSession = newest;
+      chgRecUpdateMetaBar();
+      chgRecRenderModalList();
+      await chgRecLoadSession(chgRecActiveSession);
+    }
+  } finally {
+    _chgRecPollBusy = false;
+  }
+}
+
+function chgRecStartPolling() {
+  chgRecStopPolling();
+  chgRecRefresh();
+  _chgRecPollTimer = setInterval(chgRecPollTick, 5000);
+}
+
+function chgRecStopPolling() {
+  if (_chgRecPollTimer) {
+    clearInterval(_chgRecPollTimer);
+    _chgRecPollTimer = null;
+  }
+}
+
+/* 切后台/锁屏立即暂停所有前台轮询，回到前台按当前活动 Tab 自动恢复 */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopSensorPolling();
+    chgStopPolling();
+    chgRecStopPolling();
+  } else {
+    const p = getActivePaneId();
+    if (p === 'paneFitting') startSensorPolling();
+    else if (p === 'paneCharging') chgStartPolling();
+    else if (p === 'paneRecords') chgRecStartPolling();
+  }
+});
