@@ -111,6 +111,11 @@ cmd_rec_toggle() {
 
 cmd_rec_list() {
     [ -d "$REC_LOG_DIR" ] || return 0
+    if [ -x "$REC_BIN" ]; then
+        if "$REC_BIN" --rec-list "$REC_LOG_DIR" 2>/dev/null; then
+            return 0
+        fi
+    fi
     for _f in $(ls -1t "$REC_LOG_DIR"/session_*.tsv 2>/dev/null); do
         [ -f "$_f" ] || continue
         _bn=$(basename "$_f")
@@ -133,6 +138,7 @@ cmd_rec_list() {
 
 cmd_rec_read() {
     _name="$2"
+    _skip="${3:-}"
     case "$_name" in
         */*|*..*|'') echo "ERR: invalid session name"; exit 1 ;;
         session_*.tsv) ;;
@@ -140,7 +146,16 @@ cmd_rec_read() {
     esac
     _f="$REC_LOG_DIR/$_name"
     [ -f "$_f" ] || { echo "ERR: session not found"; exit 1; }
-    cat "$_f"
+    case "$_skip" in
+        ''|*[!0-9]*) cat "$_f" ;;
+        *)
+            if [ "$_skip" -gt 0 ] 2>/dev/null; then
+                tail -n +"$((_skip + 1))" "$_f"
+            else
+                cat "$_f"
+            fi
+            ;;
+    esac
 }
 
 cmd_rec_clear() {

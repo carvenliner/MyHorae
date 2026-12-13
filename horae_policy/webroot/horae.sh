@@ -61,6 +61,8 @@ get_prj() {
 
 do_status() {
     _svc=$(getprop init.svc.horae)
+    _hpid=$(pidof horae 2>/dev/null | awk '{print $1}')
+    [ -z "$_hpid" ] && _hpid=$(pgrep -x horae 2>/dev/null | head -n 1)
     _en=$(getprop persist.sys.horae.enable)
     _log=$(getprop persist.sys.horae.loglevel)
     [ -z "$_log" ] && _log="0"
@@ -98,6 +100,7 @@ do_status() {
     _night=$(settings get secure ui_night_mode 2>/dev/null | tr -d '\r\n ')
 
     echo "service=$_svc"
+    echo "horae_pid=$_hpid"
     echo "enable=$_en"
     echo "loglevel=$_log"
     echo "dc=$_dc"
@@ -173,6 +176,11 @@ do_dump_saved() {
 
 # 读取实时各 Thermal Zone 硬件传感器温度 (单进程批量读取，仅需 ~20ms，避免 fork 卡顿)
 do_zones() {
+    if [ -x "${MODDIR:-}/tools/chg_rec" ]; then
+        if "$MODDIR/tools/chg_rec" --zones 2>/dev/null; then
+            return 0
+        fi
+    fi
     grep -H . /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp 2>/dev/null | awk -F'[:/]' '
     $6 == "type" { t[$5] = $7 }
     $6 == "temp" { v[$5] = $7 }

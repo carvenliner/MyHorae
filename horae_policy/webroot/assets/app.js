@@ -14,6 +14,15 @@ const HAL_MEANINGS = {
   'EMERGENCY': '紧急过热保护 / 停用快充与高负载',
   'SHUTDOWN':  '硬件级过热关机保护阈值'
 };
+const HAL_SHORT_LABELS = {
+  'NONE':      '无限制',
+  'LIGHT':     '轻度',
+  'MODERATE':  '中度',
+  'SEVERE':    '重度',
+  'CRITICAL':  '极重',
+  'EMERGENCY': '紧急',
+  'SHUTDOWN':  '关机'
+};
 
 let cfg = null;
 let factoryCfg = null;
@@ -43,20 +52,20 @@ function hexToHue(hexStr) {
   return Math.round(h * 60);
 }
 
-/* ==================== 界面风格管理（液态玻璃 / MD4 表现力） ==================== */
+/* ==================== 界面风格管理（MD4 表现力 / 液态玻璃） ==================== */
 const UI_STYLE_KEY = 'horae_ui_style';
 let _lgWallpaperBooted = false;
 
 function getUiStylePref() {
   try {
-    return localStorage.getItem(UI_STYLE_KEY) === 'md4' ? 'md4' : 'glass';
+    return localStorage.getItem(UI_STYLE_KEY) === 'glass' ? 'glass' : 'md4';
   } catch (e) {
-    return 'glass';
+    return 'md4';
   }
 }
 
 function applyUiStyle(style) {
-  const normalized = style === 'md4' ? 'md4' : 'glass';
+  const normalized = style === 'glass' ? 'glass' : 'md4';
   document.documentElement.setAttribute('data-ui-style', normalized);
   const badge = $('uiStyleBadge');
   if (badge) badge.textContent = normalized === 'md4' ? 'MD4 表现力' : '液态玻璃';
@@ -73,7 +82,7 @@ function applyUiStyle(style) {
 }
 
 function setUiStylePref(style) {
-  const normalized = style === 'md4' ? 'md4' : 'glass';
+  const normalized = style === 'glass' ? 'glass' : 'md4';
   try {
     localStorage.setItem(UI_STYLE_KEY, normalized);
   } catch (e) {}
@@ -307,6 +316,77 @@ function computeLiveThermalLevel(resetHyst = false) {
   return st[_lastMatchedLvlIdx] !== undefined ? st[_lastMatchedLvlIdx] : (_lastMatchedLvlIdx - 1);
 }
 
+function computeLiveHalSeverity(curLvl) {
+  if (curLvl === null || isNaN(curLvl)) return null;
+  const halTrip = cfg?.thermal_hal_status_trip || factoryCfg?.thermal_hal_status_trip;
+  const halSt = Array.isArray(halTrip?.thermal_status) && halTrip.thermal_status.length
+    ? halTrip.thermal_status
+    : FACTORY_HAL;
+  const halDecs = Array.isArray(halTrip?.thermal_decs) && halTrip.thermal_decs.length
+    ? halTrip.thermal_decs
+    : ['NONE', 'LIGHT', 'MODERATE', 'SEVERE', 'CRITICAL', 'EMERGENCY', 'SHUTDOWN'];
+  let idx = 0;
+  for (let i = Math.min(halSt.length, halDecs.length) - 1; i >= 1; i--) {
+    if (curLvl >= halSt[i]) {
+      idx = i;
+      break;
+    }
+  }
+  return { idx, dec: halDecs[idx] || 'NONE' };
+}
+
+function updateLiveHalDom(curLvl) {
+  const el = $('dHal');
+  if (!el) return;
+  const cell = $('dHalCell');
+  const sev = computeLiveHalSeverity(curLvl);
+  if (!sev) {
+    el.textContent = '--';
+    el.style.color = '';
+    if (cell) cell.title = '';
+    return;
+  }
+  el.textContent = HAL_SHORT_LABELS[sev.dec] || sev.dec;
+  el.style.color = sev.idx >= 3
+    ? 'var(--md-error)'
+    : sev.idx >= 1
+      ? 'var(--md-warn)'
+      : 'var(--md-primary)';
+  if (cell) {
+    cell.title = `${sev.dec}${HAL_MEANINGS[sev.dec] ? ' · ' + HAL_MEANINGS[sev.dec] : ''}`;
+  }
+}
+
+function updateHoraeStatusDot(isErr = false) {
+  const dot = $('horaeStatusDot');
+  if (!dot) return;
+  if (isErr) {
+    dot.className = 'status-dot err';
+    dot.title = 'Horae 状态检测异常';
+    dot.setAttribute('aria-label', 'Horae 状态检测异常');
+    return;
+  }
+  const hasPid = !!(tele.horae_pid && tele.horae_pid !== '0');
+  const procAlive = ('horae_pid' in tele) ? hasPid : (tele.service === 'running');
+  const isDep = tele.overlay_state === 'deployed';
+  if (procAlive && isDep) {
+    dot.className = 'status-dot ok';
+    const msg = `Horae 运行中 (PID ${tele.horae_pid || '-'}) · 自定义覆盖生效`;
+    dot.title = msg;
+    dot.setAttribute('aria-label', msg);
+  } else if (procAlive) {
+    dot.className = 'status-dot warn';
+    const msg = `Horae 运行中 (PID ${tele.horae_pid || '-'}) · 开关未打开（原厂默认）`;
+    dot.title = msg;
+    dot.setAttribute('aria-label', msg);
+  } else {
+    dot.className = 'status-dot err';
+    const msg = isDep ? '官方 Horae 进程未运行（自定义覆盖未生效）' : '官方 Horae 进程未运行';
+    dot.title = msg;
+    dot.setAttribute('aria-label', msg);
+  }
+}
+
 function updateLiveLevelDom(resetHyst = false) {
   const curLvl = computeLiveThermalLevel(resetHyst);
   const dLevelEl = $('dLevel');
@@ -318,6 +398,7 @@ function updateLiveLevelDom(resetHyst = false) {
         ? 'var(--md-warn)'
         : 'var(--md-primary)';
   }
+  updateLiveHalDom(curLvl);
 
   document.querySelectorAll('.lvl-row[data-row-lvl]').forEach(row => {
     const rowLvl = parseInt(row.getAttribute('data-row-lvl'), 10);
@@ -338,8 +419,7 @@ async function refreshTelemetry(silent = false) {
   try {
     const r = await sh('status');
     if (!r.ok) {
-      $('dSvc').textContent = '异常';
-      $('dSvc').style.color = 'var(--md-error)';
+      updateHoraeStatusDot(true);
       if (!silent) logOut(r.txt);
       return;
     }
@@ -368,10 +448,6 @@ async function refreshTelemetry(silent = false) {
     const tVal = parseFloat(m.temp_celsius);
     $('dTemp').style.color = tVal >= 45 ? 'var(--md-error)' : tVal >= 39 ? 'var(--md-warn)' : 'var(--md-primary)';
 
-    const running = m.service === 'running';
-    $('dSvc').textContent = running ? '运行中' : (m.service || '已停止');
-    $('dSvc').style.color = running ? 'var(--md-primary)' : 'var(--md-warn)';
-
     updateSourceIndicator();
 
     $('dMeta').textContent = `${m.model || 'Device'} · ${m.platform || 'SoC'} · Project ${m.project || '--'}`;
@@ -388,12 +464,7 @@ let fitSourceMode = 'current';
 
 function updateSourceIndicator() {
   const isDep = tele.overlay_state === 'deployed';
-  const badge = $('dOvlBadge');
-  if (badge) {
-    badge.textContent = isDep ? '自定义覆盖生效中' : '原厂默认生效中';
-    badge.style.backgroundColor = isDep ? 'var(--md-primary-container)' : 'var(--md-surface-container-highest)';
-    badge.style.color = isDep ? 'var(--md-on-primary-container)' : 'var(--md-on-surface-variant)';
-  }
+  updateHoraeStatusDot(false);
   const sw = $('horaeEnableSwitch');
   if (sw && !sw.disabled) sw.checked = isDep;
   const tCur = $('thrBtnSrcCurrent');
@@ -543,7 +614,7 @@ async function reloadSource(mode) {
   }
 }
 
-/* ==================== UI 渲染总控 & 传感器 1s 无阻塞自动轮询 ==================== */
+/* ==================== UI 渲染总控 & 传感器 2.5s 无阻塞自动轮询 ==================== */
 let _sensorTimer = null;
 let _sensorPollingActive = false;
 let _sensorLoading = false;
@@ -557,7 +628,7 @@ function startSensorPolling() {
     if (!_sensorPollingActive) return;
     await loadLiveZones(true);
     if (_sensorPollingActive) {
-      _sensorTimer = setTimeout(tick, 1000);
+      _sensorTimer = setTimeout(tick, 2500);
     }
   };
   tick();
@@ -632,11 +703,8 @@ function switchPane(paneId, btn, fromDrag) {
     toast('当前机型不支持壳温拟合模型');
     if (fromDrag) {
       const curActive = document.querySelector('.md-nav-item.active');
-      const pill = $('navPill');
-      if (pill && curActive) {
-        const idx = Number(curActive.dataset.idx || 0);
-        pill.classList.remove('dragging');
-        pill.style.transform = `translate3d(${idx * 100}%, 0, 0) scale(1)`;
+      if (curActive) {
+        navPillSpringTo(Number(curActive.dataset.idx || 0));
       }
     }
     return;
@@ -661,12 +729,7 @@ function switchPane(paneId, btn, fromDrag) {
   }
   syncFabState();
 
-  const pill = $('navPill');
-  if (pill) {
-    const idx = Number(btn.dataset.idx || 0);
-    pill.classList.remove('dragging');
-    pill.style.transform = `translate3d(${idx * 100}%, 0, 0) scale(1)`;
-  }
+  navPillSpringTo(Number(btn.dataset.idx || 0), fromDrag ? _navLastDragVel : null);
 
   window.scrollTo(0, 0);
 
@@ -717,6 +780,222 @@ function onFabClick() {
   meta.action();
 }
 
+/* ==================== 底部导航玻璃滑块二阶弹簧物理引擎（按住放大折射 + 速度果冻形变 + 边缘橡皮筋） ==================== */
+let _navSpringPos = 0;
+let _navSpringVel = 0;
+let _navSpringTarget = 0;
+let _navScale = 1;
+let _navScaleVel = 0;
+let _navScaleTarget = 1;
+let _navSpringRaf = 0;
+let _navSpringLastTs = 0;
+let _navLastDragVel = 0;
+
+function navPillApplyTransform(pos, sx, sy) {
+  const pill = $('navPill');
+  if (!pill) return;
+  pill.style.transform = `translate3d(${(pos * 100).toFixed(3)}%, 0, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+}
+
+/* ==================== 液态玻璃光学折射透镜（参照 SukiSU Nova / AndroidLiquidGlass） ==================== */
+let _navLensReady = false;
+let _navLensKey = '';
+let _navLensActive = false;
+
+function navPillIsChromium() {
+  try {
+    if (navigator.userAgentData && Array.isArray(navigator.userAgentData.brands)) {
+      if (navigator.userAgentData.brands.some(b => /Chrom|Edge/i.test(b.brand))) return true;
+    }
+  } catch (_) {}
+  return /Chrome\//i.test(navigator.userAgent || '');
+}
+
+function navPillEnsureLensFilter() {
+  if (!navPillIsChromium()) return false;
+  const pill = $('navPill');
+  if (!pill) return false;
+  const rect = pill.getBoundingClientRect();
+  const w = Math.max(48, Math.round(rect.width));
+  const h = Math.max(36, Math.round(rect.height));
+  const key = `${w}x${h}`;
+  const existing = document.getElementById('navLiquidLens');
+  if (_navLensReady && _navLensKey === key && existing && existing.isConnected) return true;
+
+  /* 2x 超采样烘焙圆角胶囊 SDF 边缘折射法线置换图（中心零畸变，边缘模拟真实凸透镜折射） */
+  const ss = 2;
+  const mw = w * ss;
+  const mh = h * ss;
+  const cvs = document.createElement('canvas');
+  cvs.width = mw;
+  cvs.height = mh;
+  const ctx = cvs.getContext('2d');
+  if (!ctx) return false;
+
+  const img = ctx.createImageData(mw, mh);
+  const data = img.data;
+  const r = h * 0.5;
+  const hx = w * 0.5 - r;
+  const bevel = Math.min(r * 0.72, 18);
+  const maxDisp = Math.min(22, Math.max(14, h * 0.34));
+  const scale = maxDisp * 2;
+  const bias = scale * (128 / 255 - 0.5);
+
+  for (let py = 0; py < mh; py++) {
+    const y = (py + 0.5) / ss - h * 0.5;
+    for (let px = 0; px < mw; px++) {
+      const x = (px + 0.5) / ss - w * 0.5;
+      /* 圆角胶囊有符号距离与精确外法线 */
+      const qx = Math.max(Math.abs(x) - hx, 0);
+      const qy = Math.abs(y);
+      const len = Math.hypot(qx, qy);
+      const distIn = Math.max(0, r - len);
+
+      let dx = 0;
+      let dy = 0;
+      if (distIn < bevel && len > 1e-4) {
+        const nx = (qx > 0 ? Math.sign(x) * (qx / len) : 0);
+        const ny = Math.sign(y) * (qy / len);
+        /* 凸透镜边缘非线性折光：越靠近玻璃边缘弯曲越陡，向中心平滑归零 */
+        const t = 1 - distIn / bevel;
+        const mag = (t * t * (0.45 + 0.55 * t)) * maxDisp;
+        dx = -nx * mag;
+        dy = -ny * mag;
+      }
+
+      const idx = (py * mw + px) * 4;
+      data[idx]     = Math.max(0, Math.min(255, Math.round(255 * (0.5 + (dx - bias) / scale))));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(255 * (0.5 + (dy - bias) / scale))));
+      data[idx + 2] = 128;
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const dataUrl = cvs.toDataURL('image/png');
+
+  let svg = document.getElementById('navLiquidLensSvg');
+  if (!svg || !svg.isConnected) {
+    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.id = 'navLiquidLensSvg';
+    svg.setAttribute('aria-hidden', 'true');
+    svg.style.cssText = 'position:fixed;width:0;height:0;pointer-events:none;overflow:hidden';
+    document.body.appendChild(svg);
+  }
+  const sR = (scale * 1.14).toFixed(2);
+  const sG = scale.toFixed(2);
+  const sB = (scale * 0.86).toFixed(2);
+  svg.innerHTML = `
+    <defs>
+      <filter id="navLiquidLens" x="-22%" y="-35%" width="144%" height="170%" color-interpolation-filters="sRGB">
+        <feImage href="${dataUrl}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="dispMap"/>
+        <feDisplacementMap in="SourceGraphic" in2="dispMap" scale="${sR}" xChannelSelector="R" yChannelSelector="G" result="dR"/>
+        <feColorMatrix in="dR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chR"/>
+        <feDisplacementMap in="SourceGraphic" in2="dispMap" scale="${sG}" xChannelSelector="R" yChannelSelector="G" result="dG"/>
+        <feColorMatrix in="dG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chG"/>
+        <feDisplacementMap in="SourceGraphic" in2="dispMap" scale="${sB}" xChannelSelector="R" yChannelSelector="G" result="dB"/>
+        <feColorMatrix in="dB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="chB"/>
+        <feBlend in="chR" in2="chG" mode="screen" result="chRG"/>
+        <feBlend in="chRG" in2="chB" mode="screen" result="lensRGB"/>
+      </filter>
+    </defs>`;
+  _navLensReady = true;
+  _navLensKey = key;
+  return true;
+}
+
+function navPillSetLensActive(on) {
+  const pill = $('navPill');
+  if (!pill) return;
+  const isMd4 = document.documentElement.dataset.uiStyle === 'md4';
+  const want = !!(on && !isMd4);
+  if (want === _navLensActive) return;
+  _navLensActive = want;
+  if (want && navPillEnsureLensFilter()) {
+    pill.style.backdropFilter = 'url(#navLiquidLens) brightness(1.06) saturate(135%)';
+    pill.style.webkitBackdropFilter = 'url(#navLiquidLens) brightness(1.06) saturate(135%)';
+  } else {
+    pill.style.backdropFilter = '';
+    pill.style.webkitBackdropFilter = '';
+  }
+}
+
+function navPillEnsureLoop() {
+  if (!_navSpringRaf) {
+    _navSpringLastTs = performance.now();
+    _navSpringRaf = requestAnimationFrame(navPillSpringStep);
+  }
+}
+
+function navPillSpringStep(now) {
+  _navSpringRaf = 0;
+  const pill = $('navPill');
+  if (!pill) return;
+  const dt = Math.min(0.032, Math.max(0.004, (now - _navSpringLastTs) / 1000));
+  _navSpringLastTs = now;
+
+  const isMd4 = document.documentElement.dataset.uiStyle === 'md4';
+  const stiffness = isMd4 ? 390 : 300;
+  const damping   = isMd4 ? 26  : 17;
+
+  const force = (_navSpringTarget - _navSpringPos) * stiffness;
+  _navSpringVel += (force - _navSpringVel * damping) * dt;
+  _navSpringPos += _navSpringVel * dt;
+
+  /* 独立缩放弹簧：按住瞬间鼓起放大，松手 Q 弹回落 */
+  const sStiff = isMd4 ? 420 : 350;
+  const sDamp  = isMd4 ? 26  : 18;
+  const sForce = (_navScaleTarget - _navScale) * sStiff;
+  _navScaleVel += (sForce - _navScaleVel * sDamp) * dt;
+  _navScale    += _navScaleVel * dt;
+
+  const speed  = Math.abs(_navSpringVel);
+  const dist   = Math.abs(_navSpringTarget - _navSpringPos);
+  const sDist  = Math.abs(_navScaleTarget - _navScale);
+  const sSpeed = Math.abs(_navScaleVel);
+
+  if (dist < 0.0012 && speed < 0.008 && sDist < 0.0015 && sSpeed < 0.01) {
+    _navSpringPos = _navSpringTarget;
+    _navSpringVel = 0;
+    _navScale = _navScaleTarget;
+    _navScaleVel = 0;
+    pill.classList.remove('moving');
+    if (_navScaleTarget === 1) {
+      pill.classList.remove('pressing', 'dragging');
+      navPillSetLensActive(false);
+    }
+    navPillApplyTransform(_navSpringPos, _navScale, _navScale);
+    return;
+  }
+
+  /* 速度耦合果冻拉伸叠加在当前缩放基底上 */
+  const maxStretch = isMd4 ? 0.10 : 0.24;
+  const stretch = Math.min(maxStretch, speed * (isMd4 ? 0.010 : 0.022));
+  const sx = _navScale * (1 + stretch);
+  const sy = _navScale / (1 + stretch * 0.52);
+  const moving = speed > 0.35 || dist > 0.06;
+  pill.classList.toggle('moving', moving);
+  navPillSetLensActive(moving || _navScaleTarget > 1.01 || pill.classList.contains('pressing'));
+  navPillApplyTransform(_navSpringPos, sx, sy);
+  _navSpringRaf = requestAnimationFrame(navPillSpringStep);
+}
+
+function navPillSpringTo(targetIdx, releaseVel) {
+  const pill = $('navPill');
+  if (!pill) return;
+  pill.classList.remove('pressing', 'dragging');
+  _navScaleTarget = 1;
+  const prevTarget = _navSpringTarget;
+  _navSpringTarget = Number(targetIdx) || 0;
+  if (typeof releaseVel === 'number' && Number.isFinite(releaseVel)) {
+    _navSpringVel = Math.max(-18, Math.min(18, releaseVel));
+  } else if (prevTarget !== _navSpringTarget) {
+    /* 点击切换时注入轻微起步冲量，单格点按也能感受到清脆水滴回弹 */
+    const dir = Math.sign(_navSpringTarget - _navSpringPos);
+    if (dir !== 0) _navSpringVel += dir * 1.5;
+  }
+  navPillEnsureLoop();
+}
+
 (function initNavDrag() {
   const bar = $('mdNavbar');
   const pill = $('navPill');
@@ -724,21 +1003,38 @@ function onFabClick() {
   const items = Array.from(bar.querySelectorAll('.md-nav-item'));
   let activePtr = null;
   let startX = 0;
-  let baseOffset = 0;
+  let basePos = 0;
   let slotW = 0;
   let isDragging = false;
   let hoverIdx = 0;
+  let lastMoveX = 0;
+  let lastMoveTs = 0;
+
+  window.addEventListener('resize', () => { _navLensReady = false; });
 
   bar.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
     activePtr = e.pointerId;
     startX = e.clientX;
+    lastMoveX = e.clientX;
+    lastMoveTs = performance.now();
+    _navLastDragVel = 0;
     isDragging = false;
     const rect = bar.getBoundingClientRect();
-    slotW = (rect.width - 10) / items.length;
+    slotW = Math.max(1, (rect.width - 10) / items.length);
     const curIdx = Math.max(0, items.findIndex(el => el.classList.contains('active')));
-    baseOffset = curIdx * slotW;
+    basePos = _navSpringRaf ? _navSpringPos : curIdx;
     hoverIdx = curIdx;
+
+    /* 按住瞬间放大并启用无色透明光学折射透镜（SukiSU Nova 风格） */
+    const isMd4 = document.documentElement.dataset.uiStyle === 'md4';
+    pill.classList.add('pressing');
+    navPillSetLensActive(true);
+    _navSpringTarget = curIdx;
+    _navScaleTarget = isMd4 ? 1.07 : 1.34;
+    _navScaleVel += isMd4 ? 0.8 : 2.6;
+    navPillEnsureLoop();
+
     try { bar.setPointerCapture(e.pointerId); } catch (_) {}
   });
 
@@ -747,13 +1043,47 @@ function onFabClick() {
     const dx = e.clientX - startX;
     if (!isDragging && Math.abs(dx) > 6) {
       isDragging = true;
-      pill.classList.add('dragging');
+      if (_navSpringRaf) { cancelAnimationFrame(_navSpringRaf); _navSpringRaf = 0; }
+      pill.classList.remove('moving');
+      pill.classList.add('pressing', 'dragging');
+      navPillSetLensActive(true);
+      _navScale = document.documentElement.dataset.uiStyle === 'md4' ? 1.07 : 1.34;
+      _navScaleTarget = _navScale;
+      _navScaleVel = 0;
     }
     if (!isDragging) return;
-    const maxX = slotW * (items.length - 1);
-    const x = Math.max(0, Math.min(maxX, baseOffset + dx));
-    pill.style.transform = `translate3d(${x}px, 0, 0) scale(1.08)`;
-    const nextIdx = Math.max(0, Math.min(items.length - 1, Math.round(x / slotW)));
+
+    const now = performance.now();
+    const dt = Math.max(0.004, (now - lastMoveTs) / 1000);
+    const instVel = ((e.clientX - lastMoveX) / slotW) / dt;
+    _navLastDragVel = _navLastDragVel * 0.55 + instVel * 0.45;
+    lastMoveX = e.clientX;
+    lastMoveTs = now;
+
+    const maxIdx = items.length - 1;
+    const rawPos = basePos + dx / slotW;
+    let drawPos = rawPos;
+    let edgeStretch = 0;
+    /* 边缘橡皮筋渐进阻尼：拉出最左/最右时水滴自然拉伸，松手弹回 */
+    if (rawPos < 0) {
+      const over = -rawPos;
+      const damp = over / (1 + over * 2.4);
+      drawPos = -damp * 0.35;
+      edgeStretch = Math.min(0.22, damp * 0.36);
+    } else if (rawPos > maxIdx) {
+      const over = rawPos - maxIdx;
+      const damp = over / (1 + over * 2.4);
+      drawPos = maxIdx + damp * 0.35;
+      edgeStretch = Math.min(0.22, damp * 0.36);
+    }
+
+    _navSpringPos = drawPos;
+    const dragStretch = Math.min(0.14, Math.abs(_navLastDragVel) * 0.012);
+    const sx = _navScale * (1 + dragStretch + edgeStretch);
+    const sy = _navScale / (1 + (dragStretch + edgeStretch) * 0.48);
+    navPillApplyTransform(drawPos, sx, sy);
+
+    const nextIdx = Math.max(0, Math.min(maxIdx, Math.round(rawPos)));
     if (nextIdx !== hoverIdx) {
       hoverIdx = nextIdx;
       items.forEach((el, i) => el.classList.toggle('active', i === hoverIdx));
@@ -764,14 +1094,23 @@ function onFabClick() {
     if (activePtr === null || e.pointerId !== activePtr) return;
     activePtr = null;
     try { bar.releasePointerCapture(e.pointerId); } catch (_) {}
-    if (!isDragging) return;
+    if (!isDragging) {
+      /* 纯按住未拖动：松手回弹收紧至原大小 */
+      pill.classList.remove('pressing', 'dragging');
+      _navScaleTarget = 1;
+      navPillEnsureLoop();
+      return;
+    }
     isDragging = false;
     _navSuppressClick = true;
     setTimeout(() => { _navSuppressClick = false; }, 80);
     const targetBtn = items[hoverIdx];
     if (targetBtn) {
       switchPane(targetBtn.dataset.pane, targetBtn, true);
+    } else {
+      navPillSpringTo(hoverIdx, _navLastDragVel);
     }
+    _navLastDragVel = 0;
   }
 
   bar.addEventListener('pointerup', finishDrag);
@@ -863,6 +1202,7 @@ function renderThresholdsTable() {
   const fm = getFactoryModel();
 
   ensureHalStatusTrip();
+  updateLiveHalDom(curLvl);
   const halSt = cfg.thermal_hal_status_trip.thermal_status || [];
   const halDecs = cfg.thermal_hal_status_trip.thermal_decs || [];
 
@@ -2410,13 +2750,35 @@ function chgRenderMetrics() {
     }
   }
 
+  const onlineDot = $('chgOnlineDot');
+  if (onlineDot) {
+    const svLoaded = !!chgLastStatus.sv_loaded;
+    const svEn = Number(chgLastStatus.sv_en) === 1;
+    if (online) {
+      onlineDot.className = 'status-dot ok';
+      onlineDot.title = (svLoaded && svEn) ? '充电中 · 调度运行中' : '充电中';
+    } else if (svLoaded && svEn) {
+      onlineDot.className = 'status-dot warn';
+      onlineDot.title = '未充电 · 调度已开启（待机）';
+    } else {
+      onlineDot.className = 'status-dot err';
+      onlineDot.title = svEn ? '未充电 · KO 未加载' : '未充电 · 调度未开启';
+    }
+    onlineDot.setAttribute('aria-label', onlineDot.title);
+  }
   const protoEl = $('chgMProto');
   if (protoEl) {
-    const proto = chgFormatProtocol(chgLastStatus);
-    const rawNego = Number(chgLastStatus.nego_pwr) || 0;
-    const negoW = rawNego >= 1000 ? Math.round(rawNego / 1000) : rawNego;
-    protoEl.textContent = (online && negoW > 0) ? `${proto} · 协商 ${negoW}W` : proto;
-    protoEl.style.color = online ? 'var(--md-primary)' : 'var(--md-on-surface-variant)';
+    if (online) {
+      const proto = chgFormatProtocol(chgLastStatus);
+      const rawNego = Number(chgLastStatus.nego_pwr) || 0;
+      const negoW = rawNego >= 1000 ? Math.round(rawNego / 1000) : rawNego;
+      protoEl.textContent = negoW > 0 ? `${proto} · ${negoW}W` : proto;
+      protoEl.style.color = 'var(--md-primary)';
+      protoEl.style.display = '';
+    } else {
+      protoEl.textContent = '';
+      protoEl.style.display = 'none';
+    }
   }
   chgRenderVoters(chgLastStatus);
 }
@@ -4541,19 +4903,54 @@ function lgExtractHueFromUrl(url) {
   img.src = url;
 }
 
+function lgDownscaleAndCacheSysWall(url, stamp) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxEdge = 720;
+        const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+        const cw = Math.max(1, Math.round(img.width * scale));
+        const ch = Math.max(1, Math.round(img.height * scale));
+        const c = document.createElement('canvas');
+        c.width = cw; c.height = ch;
+        c.getContext('2d').drawImage(img, 0, 0, cw, ch);
+        const small = c.toDataURL('image/jpeg', 0.78);
+        try {
+          localStorage.setItem('horae_sys_wall_stamp', stamp);
+          localStorage.setItem('horae_sys_wall_cache', small);
+        } catch (_) {}
+        resolve(small);
+      } catch (_) {
+        resolve(url);
+      }
+    };
+    img.onerror = () => resolve(url);
+    img.src = url;
+  });
+}
+
 async function lgSyncSystemWallpaper(silent) {
   try {
     const out = (await chgKsuExec(`sh "${CHG_CTL}" sys_wallpaper`)).trim();
     if (out.startsWith('OK:')) {
       const stamp = out.slice(3).trim() || String(Date.now());
-      const url = `./assets/sys_wallpaper.img?v=${encodeURIComponent(stamp)}`;
+      const rawUrl = `./assets/sys_wallpaper.img?v=${encodeURIComponent(stamp)}`;
+      let useUrl = rawUrl;
       try {
         localStorage.removeItem(LG_WALL_KEY);
         localStorage.setItem(LG_WALL_MODE_KEY, 'system');
+        if (localStorage.getItem('horae_sys_wall_stamp') === stamp) {
+          const cached = localStorage.getItem('horae_sys_wall_cache');
+          if (cached && cached.startsWith('data:image/')) useUrl = cached;
+        }
       } catch (_) {}
-      lgApplyWallpaper(url, 'system');
+      if (useUrl === rawUrl) {
+        useUrl = await lgDownscaleAndCacheSysWall(rawUrl, stamp);
+      }
+      lgApplyWallpaper(useUrl, 'system');
       const hasSavedHue = (() => { try { return !!localStorage.getItem('horae_monet_hue'); } catch (_) { return false; } })();
-      if (!silent || !hasSavedHue) lgExtractHueFromUrl(url);
+      if (!silent || !hasSavedHue) lgExtractHueFromUrl(useUrl);
       if (!silent && typeof toast === 'function') toast('已同步系统桌面壁纸');
       return true;
     }
@@ -4793,7 +5190,7 @@ function chgRecUpdateMetaBar() {
   if (!metaEl) return;
   const cur = chgRecSessions.find(x => x.fn === chgRecActiveSession) || chgRecSessions[0];
   if (!cur) {
-    metaEl.textContent = '暂无充电记录 · 连接充电器后自动采样';
+    metaEl.textContent = '暂无充电记录';
     if (protoEl) protoEl.style.display = 'none';
     return;
   }
@@ -4861,9 +5258,18 @@ async function chgRecRefreshStatusOnly(raw) {
   if (sw) sw.checked = en;
   const b = $('chgRecStateBadge');
   if (b) {
-    if (!en) { b.textContent = '已关闭'; b.className = 'pill'; }
-    else if (run) { b.textContent = '守护运行中'; b.className = 'pill ok'; }
-    else { b.textContent = '待机'; b.className = 'pill warn'; }
+    b.textContent = '';
+    if (!en) {
+      b.className = 'status-dot err';
+      b.title = '充电记录已关闭';
+    } else if (run) {
+      b.className = 'status-dot ok';
+      b.title = '守护进程运行中';
+    } else {
+      b.className = 'status-dot warn';
+      b.title = '守护进程待机';
+    }
+    b.setAttribute('aria-label', b.title);
   }
 }
 
@@ -5055,8 +5461,10 @@ function chgRecUpdateSummary() {
 async function chgRecRefresh() {
   chgRecInitCanvasEvents();
   chgRecLoadSavedMetrics();
-  await chgRecRefreshStatusOnly();
-  const listRaw = await chgKsuExec(`sh "${CHG_CTL}" rec_list`).catch(() => '');
+  const [, listRaw] = await Promise.all([
+    chgRecRefreshStatusOnly(),
+    chgKsuExec(`sh "${CHG_CTL}" rec_list`).catch(() => ''),
+  ]);
   const lines = String(listRaw || '').trim().split('\n').filter(l => l.includes('|'));
   chgRecSessions = lines.map(l => {
     const [fn, t0, t1, cnt, maxp, s0, s1, proto] = l.split('|');
@@ -5094,12 +5502,16 @@ async function chgRecRefresh() {
   await chgRecLoadSession(chgRecActiveSession);
 }
 
-async function chgRecLoadSession(name, preserveView = false) {
+async function chgRecLoadSession(name, preserveView = false, incremental = false) {
   if (!name) return;
   const seq = ++chgRecLoadSeq;
-  const raw = await chgKsuExec(`sh "${CHG_CTL}" rec_read ${q(name)}`).catch(() => '');
-  if (seq !== chgRecLoadSeq) return;
   const prevLen = chgRecRows.length;
+  const canInc = !!(incremental && preserveView && prevLen > 0);
+  const cmd = canInc
+    ? `sh "${CHG_CTL}" rec_read ${q(name)} ${prevLen + 1}`
+    : `sh "${CHG_CTL}" rec_read ${q(name)}`;
+  const raw = await chgKsuExec(cmd).catch(() => '');
+  if (seq !== chgRecLoadSeq) return;
   const prevLast = Math.max(0, prevLen - 1);
   const wasZoomed = preserveView && prevLen > 1 && (chgRecViewStart > 0 || chgRecViewEnd < prevLast);
   const wasFollowingTail = !preserveView || prevLen === 0 || chgRecSelectedIdx >= prevLast;
@@ -5107,12 +5519,13 @@ async function chgRecLoadSession(name, preserveView = false) {
   const prevEnd = chgRecViewEnd;
   const prevSel = chgRecSelectedIdx;
   const lines = String(raw || '').trim().split('\n').filter(Boolean);
-  const rows = [];
+  const newRows = [];
   for (let i = 0; i < lines.length; i++) {
-    if (i === 0 && lines[i].startsWith('ts\t')) continue;
+    if (!canInc && i === 0 && lines[i].startsWith('ts\t')) continue;
+    if (lines[i].startsWith('ts\t')) continue;
     const c = lines[i].split('\t');
     if (c.length < 13) continue;
-    rows.push({
+    newRows.push({
       ts: Number(c[0]) || 0,
       soc: Number(c[1]) || 0,
       vbat: (Number(c[2]) || 0) / 1000,
@@ -5129,6 +5542,8 @@ async function chgRecLoadSession(name, preserveView = false) {
       reasons: [],
     });
   }
+  if (canInc && !newRows.length) return;
+  const rows = canInc ? chgRecRows.concat(newRows) : newRows;
   chgRecRows = rows;
   const keys = [];
   for (let i = 0; i < rows.length; i++) {
@@ -5144,10 +5559,8 @@ async function chgRecLoadSession(name, preserveView = false) {
       if (r.proto !== p.proto) reasons.push(`协议切换(${r.proto})`);
       if (Math.abs(r.pwr - p.pwr) >= 8) reasons.push('功率阶跃');
     }
-    if (reasons.length) {
-      r.reasons = reasons;
-      keys.push(i);
-    }
+    r.reasons = reasons;
+    if (reasons.length) keys.push(i);
   }
   chgRecKeyIndices = keys;
   const newLast = Math.max(0, rows.length - 1);
@@ -5269,7 +5682,7 @@ function chgRecRenderNodeDetail(idx) {
   const vc = $('chgRecValCurr');
   if (!box) return;
   if (idx < 0 || !chgRecRows[idx]) {
-    box.innerHTML = '暂无采样数据；连接充电器后守护进程会自动记录';
+    box.innerHTML = '暂无采样数据';
     if (vp) vp.textContent = '--';
     if (vt) vt.textContent = '--';
     if (vc) vc.textContent = '--';
@@ -5309,9 +5722,8 @@ function chgRecRenderNodeDetail(idx) {
       <div class="rec-detail-cell"><div class="rec-detail-k">目标流</div><div class="rec-detail-v">${r.fasOut > 0 ? (r.fasOut / 1000).toFixed(2) + 'A' : '--'}</div></div>
       <div class="rec-detail-cell"><div class="rec-detail-k">目标温</div><div class="rec-detail-v">${r.fasTgt > 0 ? r.fasTgt.toFixed(1) + '°C' : '--'}</div></div>
     </div>
-    <div style="margin-top:6px;font-size:11px;display:flex;align-items:center;justify-content:space-between;color:var(--md-on-surface-variant)">
-      <span>外热判定: <b style="color:var(--md-on-surface)">${extText}</b></span>
-      <span style="opacity:0.75">点击曲线或拖动查看任意时刻</span>
+    <div style="margin-top:6px;font-size:11px;color:var(--md-on-surface-variant)">
+      外热判定: <b style="color:var(--md-on-surface)">${extText}</b>
     </div>
   `;
 }
@@ -5936,7 +6348,8 @@ async function chgRecPollTick() {
       chgRecLastNewestSession = newest;
       chgRecUpdateMetaBar();
       chgRecRenderModalList();
-      await chgRecLoadSession(chgRecActiveSession, !hasNewSession && activeGrowing);
+      const canInc = !hasNewSession && activeGrowing && newestCnt > prevCount;
+      await chgRecLoadSession(chgRecActiveSession, !hasNewSession && activeGrowing, canInc);
     }
   } finally {
     _chgRecPollBusy = false;

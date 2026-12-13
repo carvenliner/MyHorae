@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # ============================================================
 # MyHorae 充电/温控统一 CLI 分发入口（保持全部历史子命令 100% 兼容）
-# 具体功能实现按职责拆分为 webroot/features/{charge_curve,svooc,mtk_other,status}.sh
+# 具体功能实现按职责拆分为 webroot/features/{charge_curve,svooc,mtk_other,status,recorder}.sh
 # ============================================================
 
 SCRIPT_DIR="${0%/*}"
@@ -68,7 +68,7 @@ rec_del)              cmd_rec_del "$@" ;;
 rec_clear)            cmd_rec_clear "$@" ;;
 diag)                 shift; exec sh "$SCRIPT_DIR/diag_collect.sh" "$@" ;;
 *)
-    echo "Usage: $0 {status|read|save|restore|inject|enable|disable|reload|mtk_disable|mtk_enable|votable_cooldown_off|votable_cooldown_on|votable_curr_set|votable_curr_off|other_status|other_cpulimit_off|other_cpulimit_on|other_apply_fpsgo|other_reset_fpsgo|svooc_tune_reload|svooc_tune_apply|svooc_tune_set_log|sys_wallpaper|diag}"
+    echo "Usage: $0 {status|read|save|restore|inject|enable|disable|reload|mtk_disable|mtk_enable|votable_cooldown_off|votable_cooldown_on|votable_curr_set|votable_curr_off|other_status|other_cpulimit_off|other_cpulimit_on|other_apply_fpsgo|other_reset_fpsgo|svooc_tune_reload|svooc_tune_apply|svooc_tune_set_log|sys_wallpaper|rec_status|rec_toggle|rec_list|rec_read|rec_del|rec_clear|diag}"
     exit 1
     ;;
 esac

@@ -52,6 +52,15 @@ resolve_vot_active_src() {
 }
 
 cmd_status() {
+    if [ -x "${MODDIR:-}/tools/chg_rec" ]; then
+        _fast_json=$("$MODDIR/tools/chg_rec" --status "$MODDIR" "${CUSTOM_DIR:-/data/adb/horae_policy/curves}" 2>/dev/null)
+        case "$_fast_json" in
+            '{'*'}')
+                printf '%s\n' "$_fast_json"
+                return 0
+                ;;
+        esac
+    fi
     PID=$(find_charger_pid)
     INJECTED="false"
     if [ -n "$PID" ] && grep -q "chg_hook" "/proc/$PID/maps" 2>/dev/null; then
