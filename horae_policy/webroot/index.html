@@ -634,7 +634,7 @@
             </div>
 
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="决定降流灵敏度与保底电流：温柔护电池(1.2A保底)、均衡兼顾速度(1.8A保底)、激进快充优先(2.2A保底)">控温风格</span>
+              <span style="font-size:12px;color:var(--md-on-surface-variant)" title="决定升降流灵敏度与常规保底：温柔(1.2A)、均衡(1.8A)、激进(默认，2.2A)；超目标+1.5°C统一放开至0.5A">控温风格</span>
               <input type="hidden" id="svPidProfileSelect" value="2">
               <div class="md-seg-switch" id="svPidProfSegWrap">
                 <button type="button" class="md-seg-opt" id="svBtnProf0" onclick="svSetPidProfile(0, true)">
@@ -943,19 +943,25 @@
   <div class="md-modal">
     <div class="modal-hdr">
       <div>
-        <div class="modal-title">充电调度指南与模式说明</div>
-        <div class="modal-sub">理解 FAS 调度模式与五重安全红线，找准瓶颈再调参</div>
+        <div class="modal-title">充电调参指南与保护说明</div>
+        <div class="modal-sub">理解 FAS 闭环调参、自由输入规则与硬保护红线，找准瓶颈再调参</div>
       </div>
     </div>
     <div style="background:var(--md-surface-container);border-radius:16px;padding:13px 14px;font-size:12.5px;line-height:1.7;color:var(--md-on-surface-variant);margin-bottom:14px;max-height:60vh;overflow-y:auto">
-      <div style="font-weight:700;color:var(--md-on-surface)">一、FAS 调度模式怎么用？</div>
-      <div style="margin-top:6px"><b style="color:var(--md-on-surface)">FAS（温度优先 · 日常/边玩边充）</b>：三通道闭环平滑控温（融合壳温 + 电芯 + 主板温度与实时温升斜率），自动贴着设定的<b style="color:var(--md-on-surface)">目标控温</b>平滑加减电流，避免功率大起大落。<br>· <b style="color:var(--md-on-surface)">控温风格</b>：<code>温柔</code>（护电池，保底 1.2A）、<code>均衡</code>（兼顾速度，保底 1.8A）、<code>激进</code>（快充优先，保底 2.2A）。</div>
-      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">二、为什么有时功率上不去？</div>
-      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">高压恒压段（<code>LIMIT_OEM_CV</code>）</b>：电量偏高或电芯电压达到 <code>≥ 4.32V</code> 时进入原厂恒压阶梯 <code>cur_max</code>，属于正常保护降流，不可强行突破（否则会顶穿 4.55V 触发断充掉 0W）。</div>
-      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">壳温 vs 电芯温度</b>：电荷泵发热会让后壳拟合温度高于电池温度；若壳温逼近目标/红线，可适当调高<b style="color:var(--md-on-surface)">目标控温</b>或在「温控策略」微调壳温拟合。</div>
-      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">软限流与协议控制</b>：亮屏限流（<code>LED_ON</code>/<code>COOL_DOWN</code>）、智能慢充（<code>BCC</code>/<code>SLOW_CHG</code>）默认解除；「脱离高压限流（自由 FAS）」默认关闭，勾选后忽略 <code>full_limit</code> 并由 FAS 贴近截止电压时软稳压；右上角「协议」下拉可屏蔽不需要的快充协议（需充电头支持目标协议）。</div>
-      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">三、不可绕过的安全红线</div>
-      <div style="margin-top:6px">无论选择哪种模式，只要触及<b style="color:var(--md-on-surface)">壳温红线</b>、<b style="color:var(--md-on-surface)">电芯红线</b>、<b style="color:var(--md-on-surface)">主板温控上限</b>、<b style="color:var(--md-on-surface)">高电量退回</b>或原厂硬件规格/恒压上限（<code>min(temp_curr, spec_curr, cur_max)</code> + <code>vbat ≥ 4.32V</code>），模块都会立即交还原厂保护；触顶后需降温达到<b style="color:var(--md-on-surface)">过温恢复回差</b>才重新接管。</div>
+      <div style="font-weight:700;color:var(--md-on-surface)">一、FAS 控温调度与默认参数</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">FAS 三通道闭环</b>：融合壳温 + 电芯 + 主板温度及实时温升斜率，自动贴着设定的<b style="color:var(--md-on-surface)">目标控温</b>（默认 <code>44°C</code>）平滑加减电流，避免功率大起大落。</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">控温风格</b>：决定升降流灵敏度与常规保底——<code>温柔</code>（降流灵敏/升流缓，常规保底 1.2A）、<code>均衡</code>（升降对称，常规保底 1.8A）、<code>激进</code>（<b style="color:var(--md-on-surface)">默认</b>，快充优先/升流快，常规保底 2.2A）；小功率机型自动不超过硬件上限 35%（最低 0.8A），超目标温 <code>+1.5°C</code> 时统一放开至 <code>0.5A</code> 优先压温。</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">自由输入</b>：温度输入框不受滑块刻度上限（如 <code>52°C</code>）限制，滑块仅作快捷调节，合法数值均可直接手填；仅<b style="color:var(--md-on-surface)">高电量退回</b>固定限制在 <code>1% ~ 80%</code>（默认 <code>80%</code>）。</div>
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">二、软限流开关与「脱离高压限流（自由 FAS）」</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">亮屏限流 / 智能慢充</b>：默认解除（屏蔽 <code>LED_ON</code> / <code>COOL_DOWN</code> / <code>BCC</code> / <code>SLOW_CHG</code>）。</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">脱离高压限流（自由 FAS，默认关闭）</b>：未勾选时遵循原厂 <code>full_limit</code> 高压阶梯保护，高压段显示「电池高压保护（<code>LIMIT_OEM_CV</code>）」属正常现象；勾选后忽略 <code>full_limit</code>，改由 FAS 在贴近截止电压 <code>v_full</code> 时启用三段式温和软保护（<code>-30mV</code> 止升、<code>0mV</code> 缓降、<code>+20mV</code> 加速降流；未采集到 <code>v_full</code> 时以 <code>4480mV</code> 止升兜底），兼顾提速与防顶穿断充。</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">协议控制</b>：右上角「协议」下拉可屏蔽不需要的快充协议（需充电头支持目标协议）。</div>
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">三、为什么功率上不去 / 显示「已脱离接管」？</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">观测预热</b>：插电前 <code>5s</code>（<code>FAS_WARMUP_NS</code>）为纯观测预热，零覆写电流，防止瞬态误判。</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">已脱离接管</b>：当关闭总开关、电量达到「高电量退回」阈值，或触及任一硬保护红线时，状态栏会明确提示 <code>已脱离接管（具体原因）</code>，此时完全交还原厂充电控制。</div>
+      <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">壳温偏高</b>：电荷泵发热常使后壳拟合温度高于电芯温度；若壳温先逼近目标/红线，可适当调高<b style="color:var(--md-on-surface)">目标控温</b>或在「温控策略」微调壳温拟合。</div>
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant);font-weight:700;color:var(--md-on-surface)">四、不可绕过的硬保护红线</div>
+      <div style="margin-top:6px">触及以下任一红线都会立即脱离接管、交还原厂保护：<b style="color:var(--md-on-surface)">壳温硬保护</b>（默认 <code>48°C</code>，滑块上限 <code>52°C</code>）、<b style="color:var(--md-on-surface)">电芯硬保护</b>（默认 <code>48°C</code>，滑块上限 <code>52°C</code>）、<b style="color:var(--md-on-surface)">主板温控上限</b>（默认 <code>78°C</code>）、<b style="color:var(--md-on-surface)">壳温/主板传感器采样超时（<code>&gt;15s</code>）</b>、<b style="color:var(--md-on-surface)">高电量退回</b>（默认 <code>80%</code>），以及原厂硬件规格/适配器/线材上限（<code>spec_curr</code>）。触及过温红线后，需降温达到<b style="color:var(--md-on-surface)">过温恢复回差</b>（默认 <code>1.0°C</code>）才会自动重新接管。</div>
     </div>
     <button class="filled" style="width:100%" onclick="closeChgTipModal()">我知道了</button>
   </div>
@@ -967,7 +973,7 @@
     <div class="modal-hdr">
       <div>
         <div class="modal-title">欢迎使用 MyHorae · 理性控温</div>
-        <div class="modal-sub">精细化自定义温控，拒绝暴力去温控</div>
+        <div class="modal-sub">精细化自定义温控与 FAS 闭环快充，拒绝暴力去温控</div>
       </div>
     </div>
     <div style="background:var(--md-surface-container);border-radius:16px;padding:13px 14px;font-size:12.5px;line-height:1.7;color:var(--md-on-surface-variant);margin-bottom:14px;max-height:60vh;overflow-y:auto">
@@ -975,13 +981,13 @@
       <div style="margin-top:6px">· <b style="color:var(--md-on-surface)">日用功耗爆炸</b>：失去温控分级与壳温反馈后，系统频点调度失衡，轻载发烫、待机掉电明显加快；</div>
       <div style="margin-top:5px">· <b style="color:var(--md-on-surface)">相机对焦异常</b>：部分机型相机马达与热补偿依赖 Horae 温控数据，暴力干掉容易引发拉风箱、对焦迟缓或模组保护；</div>
       <div style="margin-top:5px">· <b style="color:var(--md-on-surface)">触控不跟手 / 屏幕异常</b>：刷新率、触控采样与过热保护链路断联，高负载下更容易断触、拖影或突发强降频；</div>
-      <div style="margin-top:5px">· <b style="color:var(--md-on-surface)">充电与电池隐患</b>：无视电芯温度、恒压段与硬件上限，易触发断充保护或加速电池老化。</div>
+      <div style="margin-top:5px">· <b style="color:var(--md-on-surface)">充电与电池隐患</b>：无视电芯温度、截止电压与硬件上限，易触发断充保护或加速电池老化。</div>
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-outline-variant)">
-        <b style="color:var(--md-primary)">MyHorae 的宗旨不是「彻底去温控」，而是「合理自定义提升阈值」：</b>
+        <b style="color:var(--md-primary)">MyHorae 的设计原则与使用须知：</b>
       </div>
-      <div style="margin-top:6px">① 完整保留原厂 Horae 服务、壳温拟合、HAL 紧急关机红线（<code>EMERGENCY</code>/<code>SHUTDOWN</code>）与旁路充电机制；</div>
-      <div style="margin-top:4px">② 按你的手感与场景温和放宽温控档位与快充软限流，让性能释放与快充体验更稳、更久；</div>
-      <div style="margin-top:4px">③ 充电内核调度严守壳温、电芯、主板、高电量与恒压五重硬件底线，触及红线自动交还原厂保护。</div>
+      <div style="margin-top:6px">① <b style="color:var(--md-on-surface)">保留原厂安全链路</b>：完整保留 Horae 服务、壳温拟合、HAL 紧急关机红线（<code>EMERGENCY</code>/<code>SHUTDOWN</code>）与旁路充电机制，按需温和自定义温控阈值；</div>
+      <div style="margin-top:4px">② <b style="color:var(--md-on-surface)">FAS 闭环快充默认关闭</b>：刷入/升级模块会默认重置旧的充电控制配置（保留 Horae 温控策略与充电记录），如需启用请前往「充电控制」页打开总开关并查看右上角<b style="color:var(--md-on-surface)">「调参提示」</b>；</div>
+      <div style="margin-top:4px">③ <b style="color:var(--md-on-surface)">多重硬红线兜底</b>：严守壳温/电芯（默认 <code>48°C</code>）、主板（<code>78°C</code>）、传感器超时（<code>&gt;15s</code>）、高电量退回（<code>80%</code>）及硬件/电压保护，触及红线自动脱离接管交还原厂。</div>
     </div>
     <button class="filled" style="width:100%" onclick="closeWelcomeModal()">我已了解，进入控制台</button>
   </div>
