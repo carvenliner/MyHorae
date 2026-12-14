@@ -331,6 +331,7 @@ EOF
                             case "$_tok" in
                                 wup=*) SV_WUP="${_tok#wup=}" ;;
                                 cur_max=*) _HW_MAX="${_tok#cur_max=}" ;;
+                                ours=*) _HW_OURS="${_tok#ours=}" ;;
                                 target=*) _HW_TGT="${_tok#target=}" ;;
                                 temp_curr=*) _HW_TEMP="${_tok#temp_curr=}" ;;
                                 full_lim=*) _HW_FULL="${_tok#full_lim=}" ;;
@@ -341,7 +342,11 @@ EOF
             done < "$SVOOC_PARAM/diag" 2>/dev/null
             # dmesg 若被原厂 SVOOC_HEAD 刷满导致 vp_votes 为空，回退使用内核实时 hw: 快照
             if [ -z "$VP_VOTES" ] && [ "${VOOC_ING:-0}" = "1" ] && [ "${_HW_MAX:-0}" -gt 0 ] 2>/dev/null; then
-                VP_VOTES="${_HW_MAX},${_HW_TGT:-0},${_HW_TEMP:-0},${_HW_FULL:-0}"
+                _EFF_MAX="$_HW_MAX"
+                if [ "${SV_EN:-0}" = "1" ] && [ "${SV_BYPASS:-0}" = "0" ] && [ "${SV_WUP:-0}" = "0" ] && [ "${SV_RELAX:-1}" = "1" ] && [ "${_HW_OURS:-0}" -gt 0 ] 2>/dev/null; then
+                    _EFF_MAX="$_HW_OURS"
+                fi
+                VP_VOTES="${_EFF_MAX},${_HW_TGT:-0},${_HW_TEMP:-0},${_HW_FULL:-0}"
             fi
         else
             if [ -r "$SVOOC_PARAM/ap_max_temp" ]; then
