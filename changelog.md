@@ -1,3 +1,7 @@
+## v3.9.6
+
+1. 修复开启 FAS 内存环日志时因 debug_log=0 导致周期决策日志未写入的问题，并将环形缓冲收敛至 16KB 节省内核静态内存\n2. 一键诊断包新增自动打包最近 1 场充电记录（current/chg_logs/）\n3. 修复液态玻璃导航胶囊按压/切换时发黑不透与回弹过猛问题\n4. 修复前端充电调参变量声明遗漏及文档/测试同步
+
 ## v3.9.5
 
 - fix(ko): keep C89 declarations at block start in hook_puc for 5.10/5.15 Kbuild (f1d6c49)
