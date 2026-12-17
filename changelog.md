@@ -1,21 +1,25 @@
 ## v3.9.7
 
-1. 内核入口校验重构为 ARM64 排黑守卫，彻底修复 GKI 6.12+ 开启 Shadow Call Stack（0xF800865E）或 ftrace nop 导致探针误杀的问题\n2. 优化加载器报错归因：当某档 .ko 已过 KMI 进入 init 但探针不兼容时立即中止轮询，不再被后续档位覆盖成假 CRC 不匹配\n3. 修复温控阈值与壳温拟合页面未修改内容时部署按钮误亮未保存样式的问题\n4. 借鉴 SukiSU Nova 升级液态玻璃导航栏与可拨动药丸（circleMap 光学折射、3D 定向高光棱边与径向触控光斑）\n5. 优化云端 CI 构建速度（缓存内核准备头文件与 Cargo 依赖 + 多核并行，产物每次全量新鲜编译）
+1. 内核入口校验重构为 ARM64 排黑守卫，彻底修复 GKI 6.12+ 开启 Shadow Call Stack（`0xF800865E`）或 ftrace nop 导致探针误杀的问题
+2. 优化加载器报错归因：当某档 `.ko` 已过 KMI 进入 init 但探针不兼容时立即中止轮询，不再被后续档位覆盖成假 CRC 不匹配
+3. 修复温控阈值与壳温拟合页面未修改内容时部署按钮误亮未保存样式的问题
+4. 借鉴 SukiSU Nova 升级液态玻璃导航栏与可拨动药丸（`circleMap` 光学折射、3D 定向高光棱边与径向触控光斑）
+5. 优化云端 CI 构建速度（缓存内核准备头文件与 Cargo 依赖 + 多核并行，产物每次全量新鲜编译）
 
 ## v3.9.6
 
-1. 修复开启 FAS 内存环日志时因 debug_log=0 导致周期决策日志未写入的问题，并将环形缓冲收敛至 16KB 节省内核静态内存\n2. 一键诊断包新增自动打包最近 1 场充电记录（current/chg_logs/）\n3. 修复液态玻璃导航胶囊按压/切换时发黑不透与回弹过猛问题\n4. 修复前端充电调参变量声明遗漏及文档/测试同步
+1. 修复开启 FAS 内存环日志时因 `debug_log=0` 导致周期决策日志未写入的问题，并将环形缓冲收敛至 16KB 节省内核静态内存
+2. 一键诊断包新增自动打包最近 1 场充电记录（`current/chg_logs/`）
+3. 修复液态玻璃导航胶囊按压/切换时发黑不透与回弹过猛问题
+4. 修复前端充电调参变量声明遗漏及文档/测试同步
 
 ## v3.9.5
 
-- fix(ko): keep C89 declarations at block start in hook_puc for 5.10/5.15 Kbuild (f1d6c49)
-- ci(build): publish releases and update.json to public repo carvenliner/MyHorae by default (c534052)
-- fix(ko): harden PPS chain (probe mode sync, BATT_TEMP_VOTER fallback & warm guard, 15A cap) (5f4c87c)
-- fix(chg_rec): parse bracketed active token from usb_type to avoid false PPS (ce3a6fc)
-- fix(ko): harden UFCS cap fallback, align puc safe temp & widen puc2 scanner for PMA120 (df05f6f)
-- fix(ko): suppress 5.15 cross-DSO CFI slowpath symbol on chg_algo_ops dispatch (e1b04a5)
-- refactor(ko): modularize core charging algorithms with chg_algo_ops and Golden Master (55f59c0)
-- fix(webui): isolate deploy FAB dirty state between thresholds and fitting panes (1e4d859)
+1. 内核充电算法模块化重构，引入 `chg_algo_ops` 插件接口与 Golden Master 黄金基线测试，并消除 GKI 5.15 跨 DSO CFI 慢路径符号依赖
+2. 加固 PPS / UFCS 控流链路：修复 5.10/5.15 Kbuild C89 声明顺序，补齐 `BATT_TEMP_VOTER` 同步覆写与偏温安全窗拦截、15A 硬件上限采样、`puc2` 扫描放宽适配 PMA120（`0x448`）及 UFCS 上限兜底
+3. 修复 `chg_rec` 从 `usb_type` 中精确解析方括号激活项，避免误判 PPS 协议
+4. 修复 WebUI 温控阈值与壳温拟合页面间部署按钮未保存状态串扰问题
+5. 云端 CI 默认将 Release 与 `update.json` 发布至公开仓库 `carvenliner/MyHorae`
 
 ## v3.9.4
 
