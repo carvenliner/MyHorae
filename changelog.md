@@ -1,3 +1,45 @@
+## v3.9.5
+
+- fix(ko): keep C89 declarations at block start in hook_puc for 5.10/5.15 Kbuild (f1d6c49)
+- ci(build): publish releases and update.json to public repo carvenliner/MyHorae by default (c534052)
+- fix(ko): harden PPS chain (probe mode sync, BATT_TEMP_VOTER fallback & warm guard, 15A cap) (5f4c87c)
+- fix(chg_rec): parse bracketed active token from usb_type to avoid false PPS (ce3a6fc)
+- fix(ko): harden UFCS cap fallback, align puc safe temp & widen puc2 scanner for PMA120 (df05f6f)
+- fix(ko): suppress 5.15 cross-DSO CFI slowpath symbol on chg_algo_ops dispatch (e1b04a5)
+- refactor(ko): modularize core charging algorithms with chg_algo_ops and Golden Master (55f59c0)
+- fix(webui): isolate deploy FAB dirty state between thresholds and fitting panes (1e4d859)
+
+## v3.9.4
+
+- **UFCS / PPS 策略双挂与投票链全对称修复**：
+  - `hook_puc.c` / `reverse.c` 新增 `puc_strategy`（V1，`curve_off=0x290`）与 `puc2_strategy`（V2，`curve_off=0x378`）独立双挂，解决单策略漏挂与同名静态符号冲突，同时保障双协议下实时提取 `v_cut` / `tail_ma` 与 FAS 调流
+  - `hook_votable.c` 在 `UFCS_CURR` / `PPS_CURR` 中补齐 `BASE_MAX_VOTER` 只读单调硬件上限采样（修复 PPS 协议无 `ADAPTER_IMAX_VOTER`/`CABLE_MAX_VOTER` 时的上限感知盲区）
+  - 对齐 SVOOC / PPS / UFCS 投票对称性（`CHG_FULL_WARM_VOTER` 偏温防早退受 `max_safe_temp` 门控、`COOL_DOWN_VOTER` 旁路、`CHG_FULL_VOTER` 真满电红线永不拦截），并解耦 `cgcl_ret` 与 `voocphy_kp_ok`
+- **修复切换协议再切回原厂偶发锁死 5V DCP**：现代机型协议屏蔽改由 `cpa_req_pre` 无状态返回 `-EINVAL`（`regs[1]=0xff`），不再向 `Set_any` 投票表（`*_DISABLE` / `*_NOT_ALLOW`）反写脏票；无 CPA 探针老机型兜底时在未充电/拔电态亦不再拦截原厂 `en=0` 复位清票，切回原厂无需额外多拔插一次
+- **PCC v2 只读遥测与 Soft-FCL 首拍加固**：新增只读 PCC 状态采样（旁路期保持刷新）、`diag` `abi=1` 契约与 WebUI 展示，补齐构建时间戳；Soft-FCL 补充悲观初始压升斜率与首拍限幅
+- **新增「外热主动避让」热切换开关（`extg=0/1` / `FAS_EXT_GUARD`）**：默认开启；开启后检测到主板高负载或散热不良时主动锁定/降流避让（功率会略偏低），关闭后跳过 `EXT_HEAT_SOC`/`EXT_HEAT_ENV` 锁定并按目标温自由控流，同时始终保留主板红线硬保护（`ap_max_temp`、`ap_guard`、`3b` 缓冲）与稳压/高电量底线
+- **离线质量门禁升级**：新增 `tests/host_c/` 零侵入宿主机 C 单元测试套件（36 项用例 + ASan/UBSan + `#pragma GCC poison` 拦截非 KMI 禁用符号）并作为 `T23` 接入 `tests/run_tests.sh`；归档 SVOOC / UFCS / PPS 三协议全链路逆向终审文档
+
+## v3.9.3
+
+- **取消 FAS 常规高保底限制**：移除温柔/均衡/激进三档 `1.2A / 1.8A / 2.2A` 常规保底，统一放开至 `0.5A` 不断充安全底线，单双电芯均交由三通道 PID 自由收敛；控温风格仅专注升降流增益、步长与冷却节奏，并同步更新 WebUI 说明
+- **内核 6.1 无 FCL 机型适配 + 自研 500ms 同拍 Soft-FCL（根治 Ace 5 等 6.1 机型 60% 误触发 `CHG_FULL_VOTER` → FFC「禁止充电」）**：
+  - 升级 `scan_voocphy_curv_once()` 按**由高往低**顺序扫描：优先扫描 `oplus_voocphy_vol_event_handle`（6.6+ 内联路径），未命中再回退扫描 `oplus_voocphy_request_fastchg_curv`（6.1 及老机型独立函数），并新增序言 `mov xRd, xRm` 寄存器别名追踪（解决 6.1 `mov x19, x0` 失配）
+  - 新增 `scan_full_volt_in_insns()` 从 `oplus_voocphy_vol_event_handle` 动态提取 `chip->batt_volt`、`batt_temp_region` 与 `full_voltage[].{v_1time, v_ntime}`（支持标量回退与第三方魔改 `dtbo` 实时生效值）
+  - 对无原厂 FCL 机型（`off_full < 0`）引入 **500ms 前瞻防超调 Soft-FCL（`soft_full_100`）**：400ms 原子防重入 + 升档实测 `dV/dI` 在线估算单档压升 `sfdv`（`dv_100`）与电压惯性前瞻，临近高压区对超 `cur_max` 上限施加一次性 5% 安全垫、撞 `v_1time - 10mV` 红区 1 拍直撤回 `cur_max`；若既无 `full_voltage` 也无曲线 `v_cut` 则严格 Fail-Closed 禁止放开 `cur_max`；`diag` `hw:` 新增 `sfull=/v1=/vn=/sfdv=` 可观测字段
+- **诊断包增强**：`diag_collect.sh` 补充采集 `WIRED_CHARGING_DISABLE` / `WIRED_CHARGE_SUSPEND` / `CHG_DISABLE` votable 及 `curv_vbat|full_volt|ffc charge done|charging_disable|usbtemp` 关键内核日志
+- **Horae 新机多项目复合键与 ODM 顶层字段兼容（适配 Find X9 Ultra / ColorOS 17 等机型）**：`app.js` 的 `buildTrueFactoryConfig()` 兼容 `"25022,25021"` 类多项目逗号复合工程键并自动合并 `horae_target.conf` 所有非项目键顶层字段（`specified_tempzone_info`、`config_version` 等）；新增 `syncTargetTopLevel()` 在载入与部署时自动补齐缺失的多路温区与 `tsensor_tempzone_info`，防止覆盖层退化为单电池温区
+- **修复两处会话状态残留 Bug**：新增 `reset_ladder_cache()` 在拔电、`enable=0` 与 UFCS/PPS 协议切换时清零全部 8 个 `g_ladder_*` 原子量（根治 SVOOC 换插 UFCS/PPS 后闭环失效）；在 `psy_poll_fn()` 中带 `got_soc` 守卫直接维护 `sm_soc_latched` 3% 滞回锁存（消除 79%↔80% 边充边玩拉锯）
+- **内核 6.12 / Clang 19 扫描器全兼容（实测 Find X9 Ultra / `6.12.69`）**：`reverse_voocphy.c` 与 `ko_probe.c` 补齐 64 位 `mov xRd, xRm`（`0xAA0003E0`）传递 `_printk` 格式串及 caller-saved `x0..x18` 清理，解决 6.12 `VOOCPHY_OK=0`；`scan_full_volt_in_insns()` 同步兼容 6.12 Clang 预加基址 `add xTmp, xChip, #off_fv1`，已在 6.1 / 6.6 / 6.12 三代原厂 `.ko` 离线全命中
+
+## v3.9.2
+
+- **全协议（SVOOC / UFCS / PPS）贴边零损防熔断稳压护栏（根治 70%~78% 高电量断崖掉回 5V）**：
+  - 修复 SVOOC 曲线指针 `!(cptr & 7)` 8 字节对齐误杀（原厂温区表步长 `0x25c=604B`，奇数温区如 `normal` 为 4B 对齐，此前导致常温区全程 `cv=0`），改用双字段语义结构校验动态提取当前温区真实熔断电压 `v_cut` 与末档尾流底线 `tail_ma`
+  - 扩展至 UFCS / PPS：`scan_puc_get_data()` 动态定位 `puc_curve_off`（兼容 V1/V2 策略）并修复 `puc2` 描述符表扫描被相邻 `set_process_data (desc+0x40)` 覆盖误挂的历史缺陷，`puc_ret()` 同步提取当前温区 `v_cut` 与 `tail_ma` 并接入同一套稳压护栏；无真实曲线时 fail-open，绝不回退偏低静态 `FV_MAX`
+  - 极窄零损缓冲带：`< v_cut - 10mV` 零干预（低中电量 0W 损失），`[-10..-5mV]` 锁升不降，`[-4..-1mV]` 微降 `-100mA`，`>= v_cut` 立即 `-200mA` 并自动放宽尾流至 `tail_ma`；仅在 `vbat >= v_cut - 15mV` 临界区启用 `1s` 自适应采样与独立 `1s` 快路径退档（不扰动 2s 温控环），稳赢原厂 6 拍（3s）熔断窗口；`diag` `hw:` 新增 `vcut=/tail=/vg=` 可观测字段
+- **修复高电量 `dev_cap_ma` 塌陷与 `vp_votes` 显示偏差**：`scale_pct` / `ext_lock_ma` / `cap_floor` 改以本机额定能力 `dev_cap_ma` 为锚避免高电量 `full_lim` 拉低阻尼；WebUI 与 `chg_rec --status` 在 FAS 接管阶梯生效时正确回报覆写后生效值 `ours=`
+
 ## v3.9.1
 
 - **FAS 向下兼容无量纲化（50%~100%）**：以 `6000mA` 为基准对 33W/45W 小功率机按比例收敛增益防过猛，65W~240W 大功率机封顶 `100%` 保持平稳阻尼（消除高功率机型增益放大引起的 `2200 ↔ 3200mA` 锯齿）；冷区拉升改用本机 `max_rise_cold`（近 `v_full` 自动回落 `200mA` 防过压）
@@ -8,39 +50,21 @@
 
 ## v3.9
 
-- 内核模块 `svooc_tune.ko` 抗锯齿闭环与稳定性加固：0.01°C 定点 EMA 滤波、亚 100mA 积分吐步、连续自适应前瞻、6% 温和重校准；修复模块卸载竞态、`enable` 并发竞争、安全旁路下只读监听与过温保底逻辑
-- 新增「脱离高压限流（自由 FAS）」可选开关（默认关闭）：勾选后完全脱离原厂高压限流，改由 FAS 温和三段式电压软保护与温度闭环协同控流
-- 调整充电保护默认参数：壳温与电芯硬保护默认改为 **48°C**（滑块上限提升至 **52°C**），高电量回退默认改为 **80%**；取消前端输入框受滑块刻度范围限制，允许在合法范围内自由填写
-- 刷入/升级模块默认清除旧的 UI 充电控制配置（`svooc_tune.conf` 等）以干净应用新版默认参数，同时完整保留 Horae 温控策略与充电记录
-- 充电记录守护进程 `chg_rec` 新增 2 分钟拔插宽限窗口（临时拔插不拆分为新记录），并加固 `chg_rec.lock` 原子 `flock` 与进程生命周期管理
-- WebUI 状态显示优化：未接管/脱离接管及观测预热阶段给出明确提示与原因，对齐投票与瓶颈胶囊的高压限流判定；优化弹窗与后台轮询生命周期
+- 内核模块 `svooc_tune.ko` 抗锯齿闭环重构：0.01°C 定点 EMA 滤波、亚 100mA 积分吐步、连续自适应前瞻、6% 温和重校准、逼近区平衡点软收敛与 6s/10s 分级反转冷却
+- 修复中途开关 ko 异常退回 5V：统一 3 拍（4~6s）真静默旁路防抖、5s `FAS_WARMUP_NS` 纯观测零覆写、充电中途关闭仅置旁路透传待拔电后再拆探针
+- 强化 AP 温区保护与可观测性：`diag` 新增 `ap_tz`/`ap_sp`/`ap_st`/`tz_sp`，`fas_log` 记录 `AP_TZ_LOCK`/`AP_OVER_CEIL_BYPASS`，`tz_ret` 超限即时旁路消除 0~2s 监督窗口，已锁定温区 `STALE`(>15s) 纳入超时旁路
+- 完整修复内核代码审计项 #1-#8（`g_vp_inflight` 卸载复位、温控降流优先权、动态变比换算、原厂基准保底、AP 温区锁同步等）
+- 加固 `chg_rec` 与脚本生命周期：独立常驻 `chg_rec.lock` 原子 `flock`、优雅退出 flush、全链路 `/proc/<pid>/cmdline` 防误杀、`uninstall.sh` 无清单防误删与诊断包补齐守护进程状态
+- 修复 WebUI 前端交互与生命周期：自定义确认弹窗替代全部原生 `confirm()`、充电记录自动切换/显示项持久化/前台 5s 静默轮询、`visibilitychange` 切后台停轮询、系统设置页状态与日志开关解耦防回弹
+- 全量同步算法说明、适配指南（含 8 维真机验收表）、测试套件（20 项离线测试 + `cargo test`）与源码说明文档
 
-## v3.8.2
+## 3.7.3
 
-- WebUI 新增 **MD4 (Material Expressive)** 界面风格，参照 SukiSU Nova 双 UI 主题管理支持与液态玻璃实时切换及首帧防闪烁
-- 修复 SVOOC 充电控制四宫格在 FAS 接管时误显示「上层温控」并标红的问题，改为动态显示「FAS 目标 / 内核目标」
-- 同步更新 README.md 与 horae_policy/README.md 双主题说明
-
-## v3.8.1
-
-### 新增内核适配与兼容性
-- **新增 Linux 5.10 GKI 档位（11 档全覆盖）**：基于 `OnePlusOSS/android_kernel_common_oneplus_sm8475`（`oneplus/sm8475_b_16.0.0_ace_2`）构建，通用覆盖高通/天玑 5.10 GKI 机型（`module_layout = 0x7c24b32d`），并补齐 `oplus_chg_get_shell_temp` 兼容 5.10 v1 壳温采集。
-- **KO 不匹配机型清晰提示**：`svooc.sh` 落盘 `insmod` 分类失败原因，WebUI 充电控制与系统设置页新增三类醒目提示横幅（内核未适配 / KMI 加载失败含具体原因 / 快充驱动不兼容）。
-
-### 修复与架构完善
-- **修复 WebUI 日志开关点击失败**：新增专用 `svooc_tune_set_log` 子命令，仅原地热切 `DEBUG_LOG` / `FAS_LOG_EN` 而不触碰其他控温参数。
-- **升级全局备份与恢复**：移除已退役的旧版曲线文件备份，改为精确备份与还原 `horae.conf`、`svooc_tune.conf` 及扩展状态项，并兼容旧快照恢复。
-- **规范化发版流与自动化门禁**：先回写元数据再打 Tag、前置追加保留 `changelog.md` 历史、支持 `prerelease` 与 `.sha256` 校验产物；新增 `T16`（文档/KMI 一致性）与 `T17`（前后端跨层接口联动）门禁并全量同步 5 份文档。
-
-## v3.8
-
-### 核心重构与低痕化
-- **sysfs 节点精简（53 → 4）**：仅保留 `enable`/`cfg`（`0600`）与 `diag`/`fas_log`（`0400`）四个仅 root 可读写节点，统一走 `cfg` 原子配置。
-- **探针按需挂载/自动卸载**：拔电连续 2 拍或关闭开关时自动卸载全部 8 个 kprobe/kretprobe，插电恢复后自动重挂（`diag` 新增 `att=0|1` 状态）。
-- **彻底移除旧版 ptrace 注入与 sepolicy**：删除 `sepolicy.rule`、`chg_inject`、`libchg_hook.so` 及 `chg_rust/` 源码，主板温区放行统一由 `svooc_tune.ko` 接管。
-- **内核死代码清理**：移除未使用的静态曲线表与曲线解析代码（保留旧 `cfg` 键兼容忽略及完整 UFCS 协议支持），`debug_log`/`fas_log_en` 默认关闭并支持运行期热切换。
-
-### WebUI 与文档优化
-- 系统设置页新增内核调试日志与 FAS 遥测日志运行期热开关，移除已退役的 Ptrace Hook、曲线源码编辑与恢复原厂曲线入口。
-- 修复充电控制页 6 个滑块中点刻度与实际拖动数值/视觉中心不符的问题（精确对齐 50% 中点值与居中网格布局）。
-- 同步更新 `README.md`、`horae_policy/README.md`、`源码说明.md` 与 `docs/KO_ADAPTATION.md`。
+- Merge pull request #6 from carvenliner/feat/split-ko-novfs (157a9f9)
+- refactor(diag): 诊断大文件与适配文件改为独立提取进压缩包，精简 .log 正文 (554e223)
+- fix(diag): 修复 status 18 字段导致 diag_collect.sh 算术解析崩溃 (5e4c9c1)
+- ci: 升级 Actions 至 Node 24 版本（checkout@v7、upload-artifact@v7、download-artifact@v8） (345dab6)
+- chore(merge): 合入 origin/main 同步 v3.7.2 元数据并解决冲突 (ee76973)
+- docs: 同步 AGENTS/changelog/KO_ADAPTATION/源码说明（修正 KBUILD_MODPOST_WARN、补充日志与新机适配采集说明） (951bea2)
+- feat(diag): 补齐新机适配采集项（原厂 KO KMI CRC/ko_probe、kallsyms 符号、修复 tools/ko 路径） (b2860c3)
+- fix(log): 修复 fas_log 头部半行裁剪与 raw_spinlock，修复 WebUI 诊断导出丢 stdout 与打包兜底 (c629993)
