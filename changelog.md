@@ -1,3 +1,11 @@
+## v3.9.9
+
+1. 兼容 V1（`oplus_chg.ko`）/ V2（`oplus_chg_v2.ko`）双充电驱动共存自动判活与 VOOCPHY 数据流扫描增强，归档 PJA110 样本并纳入离线回归
+2. 统一基于设备树 `oplus,batt_num` / `qcom,vbatt_num` 的单/双串联电芯识别，修复 1S2P 并联机型误判与 2S PPS 充电器电流反算腰斩问题，并引入负向缓存避免重复扫设备树
+3. 新增 `stop_soc` 90 秒平滑软退出、中途掉充 5 秒 CPA 重握手兜底、可选功率上限 `max_pwr` 与 COSA 前台游戏自动暂停
+4. 高电量停止加速 `stop_soc` 保持默认 80%、上限放宽至 90%，优化刚插电握手防抖期前端状态文案
+5. 收紧 `/sys/module/svooc_tune`（含 `parameters/`）与 `/data/adb/horae_policy` 目录权限至 `0700`（状态/清单文件 `0600`），隔离非 root 用户态探测
+
 ## v3.9.7
 
 1. 内核入口校验重构为 ARM64 排黑守卫，彻底修复 GKI 6.12+ 开启 Shadow Call Stack（`0xF800865E`）或 ftrace nop 导致探针误杀的问题
