@@ -1,3 +1,10 @@
+## v3.9.10
+
+- PPS/UFCS 下 LIMIT_FCL_VOTER 对齐 SVOOC 高压限流标记，并补齐 34 项高频投票者中文映射
+- 握手功率优先读取 ppschg_power 并结合设备树 target_vbus_mv 与 BASE_MAX 交叉校验档位，支持 5V 回落标记
+- 充电记录新增满电/高压双规则尾充防拉扁停录，WebUI 新增跳空梯形 mAh 积分显示
+- 一键诊断 diag_collect.sh 接入 chg_rec --dt-bench，只读采集 term_coeff、温区浮充表与 dec_cv_cc
+
 ## v3.9.9
 
 1. 兼容 V1（`oplus_chg.ko`）/ V2（`oplus_chg_v2.ko`）双充电驱动共存自动判活与 VOOCPHY 数据流扫描增强，归档 PJA110 样本并纳入离线回归
