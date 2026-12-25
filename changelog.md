@@ -1,3 +1,18 @@
+## FluxOplus v4.0.1 更新日志
+
+### 核心增强与修复
+1. **无路径内核通信双通道（兼容隐藏环境模块）**：
+   - 内核模块新增 0 新增 KMI 符号的 `security_task_prctl` 无路径通信通道，默认作为退路通道，当 `/sys/module/svooc_tune/parameters/*` 被隐藏模块屏蔽、缺失或路径传递异常时自动退回无路径通道；
+   - 设置页新增「无路径内核通信」开关：开启后加载 `.ko` 时在已验签内存镜像清零 `__param` 权限，彻底不注册参数 sysfs 节点并全程走 `prctl` 通信（支持安全热重载）。
+2. **授权同步彻底摆脱系统 `curl` 与 WebUI 联网限制**：
+   - `chg_rec` 内置纯 Rust TLS 1.3 + Android `/dev/socket/dnsproxyd` 域名解析（兼容 BakaSU 关闭 WebUI 联网、精简 ROM 无 `curl` 及 Clash/Fake-IP 代理），同时保留系统 `curl`（补齐 `/odm/bin/curl`）与 WebView `fetch()` 多级兜底；
+   - 设置页新增「离线导入」入口（配合管理后台「导出离线签」，仍受全局滚动租期续约约束）；「自助申请页 ↗」改为拉起系统浏览器打开并自动预填本机设备码。
+3. **高通 ADSP UFCS PDO 死锁自愈与软重启热部署**：
+   - 内核新增高通 ADSP `ufcs_power_ready` 死锁自愈探针（`pdo_hook`）；
+   - 新增只读陈旧 `.ko` 检测与拔电安全热重载，增强软重启 / 临时 Root 自动合并热部署能力。
+
+---
+
 ## v4.0
 
 - 授权系统默认对接 Cloudflare Workers + D1 云端服务：新增公开自助申请页（首次试用自动通过、买断选支付宝/微信并校验订单号）、管理后台审核/免单直授/设备禁用与恢复
