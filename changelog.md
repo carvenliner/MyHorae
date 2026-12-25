@@ -1,3 +1,14 @@
+## v4.0.2
+
+- AP-SVOOC 首帧 `ASK_CURRENT_LEVEL` 解锁与协议层确定性回落：根治高电量（50%~75%）或亮屏插电时 SVOOC 充电头首帧按低起步档（如 2.5A）锁死整轮会话电流的问题；启动期零硬编码自动解码 `tx_buff` / `ask_cmd` / `adapter_type` / `adjust_curr`（12/12 归档 V2 驱动 100% 命中）
+- 内核态非阻塞无痛伪拔插（不依赖 `/proc/oplus-votable` 可写）：针对热启用或待机卸探针首拍漏掉首帧握手的会话，持续 12s 确认母线锁流后自动经 `VOOC_DISABLE:USER_VOTER` 触发一次软重握手并短窗无状态隔离 UFCS/PPS，完整覆盖只读 proc 机型
+- 一加 15（`PLK110`）等 `ufcs_pr` 机型 UFCS 80%+ 掉 5V 与控流闭环修复：
+  - `UFCS_CURR` / `PPS_CURR` 补齐 `PR_VOTER` / `PR_ADAPTER_LIMIT_VOTER` / `IOUT_CURR_VOTER` 同步覆写与影子撤票（硬件安全票永不触碰），并支持热启用进程上下文回填硬件上限 `g_ufcs_hw_cap_ma`；
+  - `UFCS_DISABLE` / `UFCS_NOT_ALLOW` / `PPS_DISABLE` / `PPS_NOT_ALLOW` 受控门禁拦截提前判满票 `CHG_FULL_*`（动态兼容硅碳高压电芯 `FV_MAX=4610mV`，硬顶 `4650mV`）；
+  - `puc2` 末档高压末段可逆 `+20mV/芯` 护栏（停用/旁路/拔电/卸载原子写回原值，原厂 `v_cut` 保持不变）；
+  - `vguard` 消除 CV 空打死区（一步贴近实测电流并禁死区向上空探，支持无直采 `usb/current_now` 机型回退估算），且 `vbat >= v_cut - 35mV` 禁止 TAS 重入冷区快爬防反手猛拉顶穿 5V
+- `diag` 新增独立 `svinit:` 遥测行（兼容既有 `status:`/`tas:`/`hw:` 契约）
+
 ## FluxOplus v4.0.1 更新日志
 
 ### 核心增强与修复
