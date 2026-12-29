@@ -6,7 +6,8 @@
   - 切页滑块重绘与多路 Shell 轮询错峰至导航弹簧主滑行之后，消除切页卡顿
 - **WebUI 授权卡片拆分「当前套餐」与「本地续约期」**：
   - 设置页授权卡片新增双栏展示：独立显示真实套餐权益（如「买断版 (PRO) · 永久有效」或 30 天总试用期）与防盗刷本地短租续约期，不再将短租到期日误解为套餐到期；
-  - `fluxd` 持久化 `entitlement_expire_ts` 并同步补全离线签导入对 `pro_blob` 与套餐期限的完整保留
+  - `fluxd` 持久化 `entitlement_expire_ts` 并同步补全离线签导入对 `pro_blob` 与套餐期限的完整保留；
+  - 授权通道全面切换至自有加速域名 `https://fluxoplus.us.ci`（自动迁移老设备旧 `workers.dev` 缓存）并移除设置页自定义服务器地址输入框
 - **全链路安全与跨内核兼容性加固**：
   - 内核升级 Manifest v3（288B）代码签名与 3 处独立内联 `.text` 规范化 SHA-256 完整性校验（移除单一 helper 函数），兼容 ARM64 Erratum 843419 页尾 `ADRP` 改写与 Android GKI 6.1+ `PAC→SCS` 动态补丁；
   - 升级 RFC 8439 ChaCha20-Poly1305 AEAD 加密动态租赁载荷（`pro_blob` v2，随每次续签轮换密钥）、5 域业务消费与安全钳位，以及 `/api/time` 签名时间见证绑定；
