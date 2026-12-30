@@ -1,3 +1,17 @@
+## v4.0.8
+
+- **新增原厂底层保护 / 退快充告警提示与诊断采集增强**：
+  - 实时充电卡片新增 `oem_prot` 保护胶囊条，覆盖 `PPS_IBAT_ABNOR_VOTER`（原厂 PPS 电荷泵电流异常退出）、USB/BTB/保护板电量计芯片过温、原厂过压/过流、链路阻抗与排线接触异常、非标充电器、ColorOS 系统充电上限（`CHG_LIMIT_CHG_VOTER`）、充电超时（`TIMEOUT_VOTER`）、原厂壳温切档退出及 ADSP/电荷泵故障等底层原因，与限流投票栏独立展示并附排查提示；
+  - 升级 `diag_collect.sh` 一键诊断采集：补齐 `PPS/UFCS` 禁用池与 `WIRED_ICL`/`CHG_SUSPEND`/`PLC_FORCE_BUCK`（拉满前 35 行防 `UFCS_CURR` 截断）、USB/电池温度与 CC 节点及原厂退快充关键 `dmesg` 事件抓取
+- **补齐 Linux 5.15 / V1 老平台 SVOOC 握手功率识别与早期 5.15 扫描适配**：
+  - 基于 45 项原厂 `adapter_id_table` 逆向口径，在 `fluxd` 与 `status.sh` 增加 `fast_chg_type` 握手功率回退映射与 `battery/{adapter,ui}_power` 兜底，修复一加 Ace 3 等 5.15/V1 机型缺失 `common/cpa_power` 时仅显示协议不显示握手功率（如 `SVOOC 100W`）的问题；
+  - 扩展内核 `scan_puc_get_data()` 兼容早期 5.15 省略 `cbz` 判空的指令形态，归档一加 Ace 3（`PJE110`）与 Ace 3V（`PJF110` Android 17）原厂 `.ko` 样本并补齐 `T21`/`T22` 回归断言
+- **WebUI 无授权引导弹窗与多处文案/状态一致性修正**：
+  - 新增快充调度无授权提醒弹窗，按「未激活（一键领取免费试用 / 购买开通）」「试用已到期」「买断版仅本地短租凭证到期（联网续签）」精准引导，未适配机型或已授权状态绝不误弹，且避免与「调参提示 / 欢迎弹窗」叠加；
+  - 修正「调参提示」「欢迎弹窗」升级保留配置口径与控件名称，修复「散热器模式 / 默认电芯控温」下副标题与遥测通道数误显、`takeover.badge` 字段名拼写错误导致概览页降级态回落，以及 HAL 滑块左半段刻度对齐
+- **本地代码图谱索引工作流**：
+  - 补齐 `.gitignore` 忽略 `.codegraph/` 并在 `AGENTS.md` 固化 CodeGraph 本地索引优先检索规范
+
 ## v4.0.7
 
 - **补齐 UFCS / PPS / VOOC 已知低频漏票覆盖并统一快慢路径安全门禁**：
