@@ -1,3 +1,19 @@
+## v4.0.7
+
+- **补齐 UFCS / PPS / VOOC 已知低频漏票覆盖并统一快慢路径安全门禁**：
+  - 补齐 `UFCS_CURR` / `PPS_CURR` 下 `IOUT_CURR_VOTER`、`BATT_TEMP_VOTER`（内置电芯 `< 15.0°C` 低温禁放行护栏）以及三协议（UFCS / PPS / VOOC）下 `BCC_VOTER`、`SLOW_CHG_VOTER` 的低频残票主动同步与撤票；
+  - 统一快路径（`vote_pre`）与慢路径（`vote_shadow_sync_active`）的温区门禁（有效温度 `< safe_max` 与 `< 15.0°C` 低温保护）及 `HIDL_VOTER` 权限校验；
+  - 修复 `PR_VOTER` / `PR_ADAPTER_LIMIT_VOTER` 覆写后污染原厂原值缓存的问题，以及 `vote_pre` 实时撤票在退出、关闭开关或卸载时的对称恢复
+- **新增 UFCS / PPS 高温暖区 FCL 死锁退回常温后的 Soft-FCL 缓步救回**：
+  - 根治 UFCS / PPS 快充中因短时触及高温暖区（`>= 44.5°C` 或过温闩锁）触发原厂 `LIMIT_FCL_VOTER`（如 1A 限流）后，即便退回常温仍因原厂单向下降逻辑整轮锁死的问题（仅针对暖区死锁介入，常温正常高压区触发的 FCL 绝不触碰，SVOOC 路径零改动）；
+  - 待电芯回到 `15.0~42.9°C`、壳温 `< 43.5°C` 且具备有效电压余量并完成 8 秒冷却防抖后，通过 Soft-FCL 从原厂锁死值起按 `+100 mA/2s`（深低压余量 `+200 mA/2s`）缓步同步抬升；常温区原厂一旦重投 FCL 立即一票否决退回原厂控制，临近暖区稳态保持、退出/过温/卸载对称还原原值
+- **加固 `fluxd` 后台守护脱离会话机制，根治免重启升级后充电记录中断**：
+  - `fluxd` 新增 `--daemon` 标准双 `fork()` + `setsid()` 脱离控制终端与进程组、重定向 stdio 至 `/dev/null` 并忽略 `SIGHUP` / `SIGPIPE`，统一收口安装（`customize.sh`）、热重载（`hot_reload.sh`）、开机启动（`service.sh`）与 WebUI 启动入口；
+  - 彻底修复免重启覆盖刷入模块退出时内核/管理器回收子进程组误杀 `fluxd`，导致充电曲线停止记录、WebUI 显示旧场次电量的问题
+- **离线原厂 `.ko` 投票池静态审计门禁（`T37`）与逆向知识沉淀**：
+  - 新增零依赖 ARM64 ELF64 投票审计工具 `scripts/audit_ko_voters.py` 并纳入 `T37` 自动化门禁（含损坏 ELF 负向 fail-closed 检验），自动校验 11 份原厂 `.ko`（5.15–6.12）的 `votable` 池与高频/低频 `*_VOTER` 覆盖一致性；
+  - 归档 `PLK110` 暖区 FCL 死锁、5.10/5.15 Cross-DSO CFI 跳表对齐、Linux 5.4 ADSP 边界与 SVOOC 首帧握手时序等实证
+
 ## v4.0.6
 
 - **修复 UFCS / PPS 电量阶梯残票导致高电量段限流卡死（`BATT_SOC_VOTER` 存在即主动改票同步）**：
