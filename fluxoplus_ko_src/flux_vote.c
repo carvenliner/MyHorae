@@ -664,17 +664,23 @@ void flux_vote_replug_hold(bool hold)
 	mutex_unlock(&g_shadow_mutex);
 }
 
-/* CPA 协议过滤与掉 5V 主动重握手 */
+/* CPA 协议过滤与掉 5V / 切协议主动重握手（与 OnePlusOSS oplus_chg_cpa.h 枚举 1:1 对齐） */
+#define CPA_PROTO_PD   1
+#define CPA_PROTO_PPS  2
+#define CPA_PROTO_VOOC 3
+#define CPA_PROTO_UFCS 4
+#define CPA_PROTO_QC   5
+
 static bool proto_is_blocked(int mode, int ptype)
 {
 	if (mode == 1)
-		return ptype == 5;
+		return ptype == CPA_PROTO_UFCS;
 	if (mode == 2)
-		return ptype == 5 || ptype == 3;
+		return ptype == CPA_PROTO_UFCS || ptype == CPA_PROTO_PPS;
 	if (mode == 3)
-		return ptype == 4 || ptype == 5;
+		return ptype == CPA_PROTO_VOOC || ptype == CPA_PROTO_UFCS;
 	if (mode == 4)
-		return ptype == 4 || ptype == 3;
+		return ptype == CPA_PROTO_VOOC || ptype == CPA_PROTO_PPS;
 	return false;
 }
 
@@ -685,8 +691,8 @@ ACT_TESTABLE int cpa_power_pre(struct kprobe *p, struct pt_regs *regs)
 	(void)p;
 	if (kaddr_valid((unsigned long)regs->regs[0]))
 		WRITE_ONCE(g_cpa_topic_ptr, (unsigned long)regs->regs[0]);
-	/* AP-SVOOC 软重握手窗口内临时屏蔽 UFCS/PPS 功率宣告，防重握手跳协议 */
-	if (READ_ONCE(g_vd_held) && (ptype == 3 || ptype == 5)) {
+	/* AP-SVOOC 软重握手窗口内临时屏蔽 PPS/UFCS 功率宣告，防重握手跳协议 */
+	if (READ_ONCE(g_vd_held) && (ptype == CPA_PROTO_PPS || ptype == CPA_PROTO_UFCS)) {
 		regs->regs[2] = 0;
 		return 0;
 	}
@@ -710,6 +716,10 @@ int flux_cpa_trigger_rehandshake(int ptype)
 	void *owned = NULL;
 	int rc;
 
+	if (ptype < CPA_PROTO_PD || ptype > CPA_PROTO_QC)
+		return -EINVAL;
+	if (READ_ONCE(g_enable) && proto_is_blocked(READ_ONCE(g_proto_mode), ptype))
+		return -EPERM;
 	if (!kaddr_valid(fn))
 		return -ENOENT;
 	if (!kaddr_valid(topic)) {

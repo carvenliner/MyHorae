@@ -198,9 +198,9 @@ static void psy_poll_fn(struct work_struct *work)
 	atomic_set(&g_safe_bypass, (faults & (FAULT_TEMP_COOLDOWN | FAULT_AP_OVER_CEIL)) ? 1 : 0);
 	flux_vote_reconcile(allow_act);
 
-	/* 消费用户态下发的一次性动作：1=CPA重握手(VOOC), 2=CPA(UFCS), 3=CPA(PPS), 10=replug_hold, 11=replug_rel */
+	/* 消费用户态下发的一次性动作：1=PD, 2=PPS, 3=VOOC, 4=UFCS, 5=QC, 10=replug_hold, 11=replug_rel */
 	req = atomic_xchg(&g_usr_req_action, 0);
-	if (req >= 1 && req <= 6)
+	if (req >= 1 && req <= 5)
 		g_rehandshake_rc = flux_cpa_trigger_rehandshake(req);
 	else if (req == 10)
 		flux_vote_replug_hold(true);
