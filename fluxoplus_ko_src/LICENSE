@@ -1,0 +1,29 @@
+GNU GENERAL PUBLIC LICENSE
+Version 2, June 1991
+
+SPDX-License-Identifier: GPL-2.0-only
+
+Copyright (C) 2025-2027 汲水拾遗 (carvenliner) / FluxOplus
+
+The Linux kernel module source code in this directory (`fluxoplus_ko_src/`)
+is free software; you can redistribute it and/or modify it under the terms of
+the GNU General Public License, version 2 only, as published by the Free
+Software Foundation.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program (see `COPYING` in this directory); if not, see
+<https://www.gnu.org/licenses/old-licenses/gpl-2.0.html>.
+
+Architecture Boundary & Proprietary Rights Note:
+- This directory contains ONLY the thin GPL-2.0-only Linux kernel actuator
+  (`fluxoplus.ko`), which communicates with independent userspace programs
+  strictly through standard Linux sysfs module parameters (`/sys/module/fluxoplus/parameters/*`).
+- Independent userspace software (`fluxd`, WebUI, scripts, rule compiler,
+  licensing components, and companion assets) is Copyright (C) 2025-2027
+  汲水拾遗 (carvenliner), All Rights Reserved, proprietary and closed-source,
+  and is NOT covered by this GPL-2.0 license.

@@ -1,35 +1,93 @@
-FluxOplus 专有软件许可与版权协议
-FluxOplus Proprietary Software License (All Rights Reserved)
+FluxOplus Copyright, Proprietary License & GPL-2.0 Boundary Notice
+FluxOplus 著作权声明、闭源专有许可与内核 GPL-2.0 开源边界协议
+====================================================================
 
-Copyright (c) 2026 汲水拾遗 (carvenliner). All Rights Reserved.
+Copyright (C) 2025-2027 汲水拾遗 (carvenliner). All Rights Reserved.
+版权所有 (C) 2025-2027 汲水拾遗 (carvenliner)。保留一切权利。
 
-本软件（包括但不限于 FluxOplus 完整刷入包、内核模块、守护进程及辅助二进制程序、Shell 脚本、WebUI 前端资源、配置模板、更新清单及配套文档，以下统称「本软件」）为【闭源专有软件】，受中华人民共和国著作权法、计算机软件保护条例及相关国际版权公约保护。
+This project consists of two strictly separated software components licensed
+under different terms, communicating exclusively across the standard Linux
+kernel user-space ABI (`sysfs` module parameters under
+`/sys/module/fluxoplus/parameters/*`):
+本项目由两套严格隔离、适用不同许可协议的软件组件构成，两者之间仅通过标准
+Linux 内核用户态 ABI（`/sys/module/fluxoplus/parameters/*` `sysfs` 参数接口）
+通信：
 
-下载、安装、复制、部署或以任何方式使用本软件，即视为您已完整阅读、理解并同意受本协议全部条款约束。若您不同意本协议任何内容，请立即停止使用并彻底删除本软件的全部副本。
+--------------------------------------------------------------------
+1. Proprietary Userspace Software (Closed-Source — All Rights Reserved)
+   闭源专有软件部分（用户态控制核心、前端与配套工具）
+--------------------------------------------------------------------
+Scope / 适用范围:
+  - `fluxd/` (userspace control engine, rule compiler, telemetry daemon,
+    licensing & anti-tamper components, compiled `tools/fluxd` binary)
+  - `webui_src/`, `fluxoplus/webroot/`, `tools/`, shell scripts, configs,
+    documentation, artwork, and non-kernel build/packaging assets.
 
-一、版权与所有权声明
-1. 本软件的全部著作权、商标权及其他知识产权均归原作者【汲水拾遗】独家所有，保留所有未明确授予的权利（All Rights Reserved）。
-2. 本软件并非开源软件，公开仓库仅用于发布官方编译安装包、更新日志与使用说明，不构成任何形式的开源授权。
+Ownership & Restrictions / 著作权归属与使用限制:
+  - Sole copyright belongs to 汲水拾遗 (carvenliner). All Rights Reserved.
+    全部著作权及知识产权归作者 汲水拾遗 (carvenliner) 独占所有。
+  - Licensed strictly for personal, non-commercial use in accordance with
+    applicable authorization terms.
+    仅限合法授权下的个人非商业使用。
+  - Without prior written permission from the copyright holder, you may NOT:
+    未经著作权人书面许可，严禁任何个人或组织实施以下行为：
+      (a) copy, modify, adapt, translate, or create derivative works;
+          复制、修改、改编或制作衍生作品；
+      (b) reverse-engineer, decompile, disassemble, crack, patch, bypass
+          licensing/verification, or extract proprietary algorithms/rules;
+          逆向工程、反编译、反汇编、破解、绕过授权校验或提取闭源算法与规则；
+      (c) repackage, strip authorization, mirror, or redistribute the
+          binaries, scripts, WebUI, or installation packages;
+          去授权二次打包、搬运镜像或擅自再分发安装包、二进制、脚本与 WebUI；
+      (d) use for any commercial purpose (including resale, paid flashing,
+          or bundling into paid ROMs/toolkits).
+          用于任何商业用途（包括倒卖、付费代刷、集成至收费 ROM 或工具箱等）。
+  - Violators will have their authorization permanently revoked and remain
+    subject to civil and legal liability under applicable copyright laws.
+    违者将被永久吊销授权，作者保留依法追究著作权侵权及法律责任的权利。
+  - Independence Notice: These userspace programs are independent works
+    communicating with the Linux kernel strictly via standard kernel
+    user-space interfaces (`sysfs`) and are NOT derivative works of, nor
+    covered by, the GNU General Public License.
+    独立作品声明：上述用户态程序仅经 Linux 标准 `sysfs` 用户态边界与内核通信，
+    属于独立著作权作品，不受 GPL-2.0 协议传染或约束。
 
-二、有限个人非商业使用许可
-1. 在严格遵守本协议的前提下，作者授予您一项个人的、非独占的、不可转让的、不可再许可的、可撤销的有限使用许可：仅允许您在本人自有且符合适用范围的设备上安装和运行本软件，用于个人日常使用与非商业性体验。
-2. 涉及进阶/买断授权功能的，仅限经官方渠道合法签发授权的对应单台设备使用，不得跨设备共享、转售、出租或借用。
+--------------------------------------------------------------------
+2. Open-Source Linux Kernel Module (`GPL-2.0-only`)
+   开源 Linux 内核模块部分（遵循 GPL-2.0-only 开源）
+--------------------------------------------------------------------
+Scope / 适用范围:
+  - `fluxoplus_ko_src/` and the corresponding distributed Linux kernel
+    module binaries (`fluxoplus.ko` / `fluxoplus*.ko`).
 
-三、严格禁止行为
-未经原作者事先书面许可，任何个人、团队或组织严禁实施以下任何行为：
-1. 【严禁破解与逆向工程】：不得对本软件任何组成部分（包括但不限于 .ko 内核模块、fluxd / horae_crypt / ko_probe 等二进制文件、WebUI 打包文件、加密协议与授权校验逻辑）进行反编译、反汇编、逆向分析、静态/动态脱壳、内存转储提取、调试挂钩、篡改签名、绕过或移除授权与完整性校验，亦不得制作、分发或传播任何破解版、去授权版、补丁或绕过工具。
-2. 【严禁一切商业用途】：不得将本软件的全部或部分用于任何直接或间接的商业/盈利活动，包括但不限于：收费转售、二次打包贩卖、付费代刷/代装/代调参、集成至收费 ROM / 刷机包 / 工具箱 / 云手机 / 工作室群控或商业外设配套服务、商业引流变现等。
-3. 【严禁擅自修改与再分发】：不得修改、删减或替换本软件中的任何文件、版权声明、作者署名或模块标识；不得通过第三方网盘、群组或站点擅自二次打包或再分发本软件安装包（直接分享官方 GitHub Releases 链接除外）。
+License / 开源许可:
+  - Copyright (C) 2025-2027 汲水拾遗 (carvenliner).
+  - Licensed under the GNU General Public License, Version 2 only
+    (`GPL-2.0-only`). Full text: `fluxoplus_ko_src/COPYING` and
+    `fluxoplus_ko_src/LICENSE`.
+  - Complete corresponding source code for every publicly distributed
+    `fluxoplus.ko` actuator binary is provided under `GPL-2.0-only`
+    (audited and exported via `scripts/export_public_ko.py`).
+  - Any reuse, modification, or redistribution of the kernel module source
+    or binaries MUST retain the original copyright notice and full GPL-2.0
+    license text, and MUST release derivative kernel modules under
+    `GPL-2.0-only`. This grant confers NO rights to the proprietary
+    userspace software or the "FluxOplus" name/trademark.
+    基于 GPL-2.0-only 复用、修改或再分发内核模块源码或二进制时，必须保留原作者
+    版权声明与完整 GPL-2.0 正文，且衍生内核模块须继续以 `GPL-2.0-only` 开源；
+    该开源授权绝不涵盖上述闭源用户态软件，亦不授予 "FluxOplus" 名称与标识使用权。
 
-四、违约与授权终止
-1. 若您违反本协议任何条款，本协议项下的使用许可立即自动终止，您必须立即停止使用并卸载、销毁本软件的全部副本。
-2. 对于破解、逆向传播、去授权二次打包或非法商用等侵权行为，作者保留立即永久封禁相关设备/账号授权、取消一切售后支持，并依法追究民事赔偿及行政/刑事法律责任的权利。
+--------------------------------------------------------------------
+3. Third-Party Open-Source Notices / 第三方开源组件致谢
+--------------------------------------------------------------------
+Open-source third-party libraries bundled in userspace are acknowledged in
+`fluxoplus/THIRD_PARTY_NOTICES.txt`.
 
-五、免责声明与风险提示
-1. 本软件按「现状（AS IS）」提供，不附带任何明示或默示的担保（包括但不限于适销性、特定用途适用性或持续无故障运行保证）。
-2. 本软件涉及系统温控策略与快充电流调度，调整温控阈值或提升持续充电功率将改变整机发热与电池工作工况。请结合自身散热条件循序渐进使用，切勿盲目拉高安全红线或在高温密闭环境下高功率充电。
-3. 因使用或无法使用本软件（包括但不限于不当调参、系统 OTA 变更、与其他 Root 模块冲突或硬件个体差异）所导致的电池老化加速、过热、鼓包、设备损坏、数据丢失或失去厂商保修等一切直接或间接损失，均由使用者自行承担，作者在法律允许的最大范围内不承担任何责任。
-
-六、其他条款
-1. 本软件为独立第三方工具，与 OPPO、一加（OnePlus）、真我（realme）及其关联方无任何官方隶属、合作或担保关系。
-2. 本协议受中华人民共和国法律管辖并据其解释。作者保留在合理范围内修订本协议的权利，修订后随新版本或官方仓库公布生效。
+--------------------------------------------------------------------
+4. Disclaimer / 免责声明
+--------------------------------------------------------------------
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. MODIFYING THERMAL OR CHARGING PARAMETERS MAY INCREASE DEVICE HEAT
+AND BATTERY WEAR; ALL RISKS ARE ASSUMED SOLELY BY THE USER.
+本软件按“现状”提供，不作任何明示或暗示担保。调整温控与快充参数可能增加整机发热
+与电池损耗，使用本软件产生的一切硬件损耗与风险均由使用者自行承担。
