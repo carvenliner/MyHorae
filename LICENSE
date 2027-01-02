@@ -84,8 +84,17 @@ Open-source third-party libraries bundled in userspace are acknowledged in
 `fluxoplus/THIRD_PARTY_NOTICES.txt`.
 
 --------------------------------------------------------------------
-4. Disclaimer / 免责声明
+4. Non-Affiliation, Trademarks & Disclaimer / 非官方声明、商标与免责条款
 --------------------------------------------------------------------
+NON-AFFILIATION & TRADEMARKS: This project is an independent third-party
+software project and is NOT affiliated with, endorsed by, or sponsored by
+OPPO, OnePlus, realme, or Oplus. All third-party brand, OS, and charging
+protocol names/trademarks mentioned herein belong to their respective owners
+and are used strictly for compatibility description.
+非官方与商标声明：本项目为独立第三方软件，与 OPPO、一加（OnePlus）、真我（realme）
+及欧加（Oplus）无任何官方关联、授权或背书；文中提及的第三方品牌、系统与快充协议
+名称及商标均归各自合法权利人所有，仅作兼容性说明使用。
+
 THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED. MODIFYING THERMAL OR CHARGING PARAMETERS MAY INCREASE DEVICE HEAT
 AND BATTERY WEAR; ALL RISKS ARE ASSUMED SOLELY BY THE USER.

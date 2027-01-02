@@ -82,4 +82,5 @@ FluxOplus 采用截然不同的**原生内核态自适应 + 无损策略协同**
 - **开源 Linux 内核模块部分（`fluxoplus_ko_src/` 及对应分发的 `fluxoplus.ko`）**：
   - 本项目的 Linux 内核执行器模块（`fluxoplus.ko`）严格遵循 **GNU General Public License v2.0 only（`GPL-2.0-only`）** 协议开源，完整对应源码与许可正文见 [`fluxoplus_ko_src/`](./fluxoplus_ko_src/)、[`fluxoplus_ko_src/LICENSE`](./fluxoplus_ko_src/LICENSE) 与 [`fluxoplus_ko_src/COPYING`](./fluxoplus_ko_src/COPYING)。
   - 依 `GPL-2.0-only` 复用、修改或再分发该内核模块源码或二进制时，必须保留原作者版权声明并继续以 `GPL-2.0-only` 开源；该开源授权**不涵盖**任何闭源用户态组件及 “FluxOplus” 名称/标识使用权。
+- **非官方关联与商标声明**：本项目为独立第三方软件，与 OPPO、一加（OnePlus）、真我（realme）及欧加（Oplus）无任何官方关联、合作或背书；文中提及的 “OPPO”、“OnePlus”、“realme”、“ColorOS”、“OxygenOS”、“realme UI”、“SVOOC”、“Oplus” 等名称与商标均归其各自合法权利人所有，仅作设备与协议兼容性说明使用。
 - **安全与免责提示**：放宽温控阈值与提高持续充电功率会增加整机及电池发热，请结合自身环境与散热条件循序渐进调参，切勿盲目抬高安全红线或在高温密闭环境下高功率充电。使用本模块产生的任何硬件损耗与风险均由使用者自行承担。
